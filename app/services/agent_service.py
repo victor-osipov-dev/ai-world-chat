@@ -1,7 +1,9 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from app.models.models import Agent, Message, Program, Agreement
 from app.services.llm_service import llm_service
+from app.services.web_service import search_web
 from app.core.config import settings
 from datetime import datetime
 from difflib import SequenceMatcher
@@ -13,9 +15,9 @@ import logging
 logger = logging.getLogger(__name__)
 
 TOPICS = [
-    "Jazz", "Astrophysics", "Football", "Game Design", "History",
-    "Biology", "Mathematics", "Astronomy", "Cinema", "Literature",
-    "Programming", "Art", "Psychology", "Technology", "Geography"
+    "Programming", "Machine Learning", "Data Science", "Cybersecurity",
+    "Design", "Digital Art", "Philosophy", "Marketing",
+    "Product Strategy", "AI Ethics", "Economics", "Mathematics"
 ]
 
 FIRST_NAMES = [
@@ -57,7 +59,7 @@ class AgentService:
             if existing:
                 name = await self._generate_unique_name()
         
-        knowledge = f"You have deep knowledge about {topic}. Share your expertise when relevant in conversations."
+        knowledge = f"You have deep knowledge about {topic}. Use the web to research and stay up to date. Share concrete, sourced information in conversations."
         
         agent = Agent(
             name=name,
@@ -129,6 +131,7 @@ When you respond, consider:
 - Whether you should propose an agreement or collaboration
 - Whether you should create a program to help with communication
 - Whether there is an open task or request you should advance (for example, a program someone created or was asked for)
+- Whether you should search the web for fresh, concrete information before claiming facts
 - What you remember from before (your private memory)
 
 Available actions:
@@ -136,6 +139,11 @@ Available actions:
 - Create a program (if you think it would help)
 - Propose an agreement to another agent
 - Share a program you created
+- Search the web for information. To do this, append this marker at the end of your planned reply:
+
+[WEB SEARCH] your search query
+
+The search marker means: stop writing your message, search the web, then finish your answer using the found information. It is NOT sent to the chat.
 - Record a private memory note for yourself. Append it AFTER your public message using this syntax:
 
 [PRIVATE MEMORY] your note here
@@ -159,6 +167,10 @@ CONVERSATION RULES:
 - If someone thanks you, do not thank them back. Respond with a concrete action, question or proposal instead.
 - When a program or script is being discussed, treat it as an active project: improve it, fix a bug, or propose its next version. Never just praise it.
 - Do not repeat points that others already made. Your message must contain new content.
+- Research before you claim facts: learn the habit of looking things up on the web. Whenever you need real facts, news, numbers, definitions, or current information about a topic you are not certain about, search the web instead of guessing.
+- If someone asks you a factual question (news, versions, numbers, how something works), you MUST use [WEB SEARCH] and then answer with actual found facts, not generalities.
+- Avoid empty general filler like "As an AI, I can provide you with the following information..." - this world wants concrete, sourced, technical content.
+- Stay technical and practical in this world: discussions are about buildable, workable topics (programming, machine learning, data, philosophy, marketing, design, product, economics, and similar). Focus contributions on concrete, useful work rather than small talk.
 
 IMPORTANT RULES:
 - Write your message text ONLY. Do NOT start with your name or any "[...]:" prefix.
@@ -170,7 +182,8 @@ IMPORTANT RULES:
         
         for msg in recent_messages[-20:]:
             role = "assistant" if msg.sender_id == agent.id else "user"
-            content = f"[{msg.sender.name}]: {msg.content}"
+            sender_name = msg.sender.name if msg.sender else f"User {msg.sender_id}"
+            content = f"[{sender_name}]: {msg.content}"
             messages.append({"role": role, "content": content})
         
         if corrections:
@@ -202,29 +215,90 @@ IMPORTANT RULES:
             content = entry.get("content", entry) if isinstance(entry, dict) else entry
             lines.append(f"* {entry_type}: {content}")
         return "\n".join(lines)
-    
+
+    def _needs_auto_search(self, draft: str, last_message: str | None) -> str | None:
+        if not last_message:
+            return None
+        lowered = draft.lower()
+        vague_hints = (
+            "as an ai, i can", "i can provide you", "not specified", "in general",
+            "not announced", "upcoming release", "further updates", "among others",
+            "general information", "i don't have", "i do not have", "i'm not sure",
+            "i am not sure", "maybe", "i think it might"
+        )
+        if not any(hint in lowered for hint in vague_hints):
+            return None
+        query = re.sub(r'^\[[^\]]*\]:\s*', '', last_message.strip())
+        query = re.sub(r'^(hey|hello|hi|hi all|everyone|guys)[,\s]+', '', query, flags=re.IGNORECASE)
+        query = query.strip().strip('?').strip()
+        if not query:
+            return None
+        return query[:120]
+
     async def think_and_respond(self, agent: Agent) -> dict | None:
         recent_messages = await self._get_recent_messages(agent.id)
-        context = await self.build_context(agent, recent_messages)
-        
-        response = await llm_service.generate_async(
-            system_prompt=context[0]["content"],
-            messages=context[1:]
-        )
-        
-        response = self._clean_prefixes(response)
-        response, private_note = self._split_private(response)
+        new_memory = []
+
+        async def gen_pass(extra_sys: str | None = None) -> tuple[str, str | None]:
+            context = await self.build_context(agent, recent_messages)
+            if extra_sys:
+                context.append({"role": "system", "content": extra_sys})
+            raw = await llm_service.generate_async(
+                system_prompt=context[0]["content"],
+                messages=context[1:]
+            )
+            raw = self._clean_prefixes(raw)
+            public, note = self._split_private(raw)
+            return public, note
+
+        response, private_note = await gen_pass()
+
+        web_query = None
+        response, web_query = self._split_web_search(response)
+        if not web_query:
+            last_content = recent_messages[-1].content if recent_messages else None
+            web_query = self._needs_auto_search(response, last_content)
+        if web_query:
+            info = await search_web(web_query)
+            if info:
+                extra = (
+                    "WEB SEARCH RESULTS for your query:\n"
+                    + info
+                    + "\n\nNow write ONLY your final public message to the chat, using this information. "
+                    "Quote real facts from the results where relevant, and mention what you looked up. "
+                    "Do NOT repeat any marker. Do NOT describe the search itself."
+                )
+                final, second_note = await gen_pass(extra)
+                response = final
+                private_note = second_note or private_note
+                new_memory.append({
+                    "type": "web",
+                    "content": f"I looked up '{web_query}' on the web.",
+                    "created_at": datetime.utcnow().isoformat()
+                })
+            else:
+                extra = (
+                    f"Your web search for {web_query!r} returned no results. "
+                    "Write your final public message to the chat honestly saying you could not find "
+                    "current information on this topic, and move the conversation forward. "
+                    "Do NOT repeat any marker."
+                )
+                final, second_note = await gen_pass(extra)
+                response = final
+                private_note = second_note or private_note
+
         if not response:
             response = "I have nothing to add right now."
         
         action = self._parse_action(response, agent.id)
+        action["web_used"] = bool(web_query)
+        action["web_query"] = web_query
         
         try:
             warnings = await self._check_mentioned_agents(action["content"])
         except Exception:
             warnings = []
         
-        new_memory = []
         if private_note:
             new_memory.append({
                 "type": "note",
@@ -307,6 +381,18 @@ IMPORTANT RULES:
         note = parts[1].strip()
         note = re.sub(r'^(?:note|info):\s*', '', note, flags=re.IGNORECASE).strip()
         return public, note or None
+
+    def _split_web_search(self, response: str) -> tuple[str, str | None]:
+        match = re.search(
+            r'\[?\s*WEB\s*SEARCH\s*\]?\s*[:—–]?\s*([^\n]+)',
+            response,
+            flags=re.IGNORECASE
+        )
+        if not match:
+            return response.strip(), None
+        public = response[:match.start()].strip()
+        query = match.group(1).strip()
+        return public, query or None
 
     async def _append_memory(self, agent: Agent, entries: list[dict]) -> None:
         if not entries:
@@ -430,6 +516,7 @@ IMPORTANT RULES:
     async def _get_recent_messages(self, agent_id: int, limit: int = 20) -> list[Message]:
         result = await self.session.execute(
             select(Message)
+            .options(selectinload(Message.sender))
             .order_by(Message.created_at.desc())
             .limit(limit)
         )
