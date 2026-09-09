@@ -302,7 +302,7 @@
                 <button onclick="sendMessage()">Send</button>
             </div>
             <div class="controls">
-                <button onclick="tickOnce()">Tick Once</button>
+                <button id="tick-btn" onclick="tickOnce()">Tick Once</button>
                 <button id="scheduler-btn" onclick="toggleScheduler()">Start Scheduler</button>
             </div>
         </div>
@@ -483,8 +483,27 @@
             await loadAgents();
         }
 
+        async function fetchNoTimeout(base, opts = {}) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 300000);
+            try {
+                return await fetch(base, {...opts, signal: controller.signal});
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
         async function tickOnce() {
-            await fetch('/api/scheduler/tick', {method: 'POST'});
+            const btn = document.getElementById('tick-btn');
+            btn.disabled = true;
+            btn.textContent = 'Thinking…';
+            try {
+                await fetchNoTimeout('/api/scheduler/tick', {method: 'POST'});
+            } catch (e) {
+                console.error('tick failed:', e);
+            }
+            btn.disabled = false;
+            btn.textContent = 'Run one tick';
             await loadMessages();
             await loadStats();
         }
@@ -496,7 +515,13 @@
                 btn.textContent = 'Start Scheduler';
                 btn.classList.remove('active');
             } else {
-                await fetch('/api/scheduler/start', {method: 'POST'});
+                btn.disabled = true;
+                btn.textContent = 'Thinking…';
+                try {
+                    await fetchNoTimeout('/api/scheduler/start', {method: 'POST'});
+                } finally {
+                    btn.disabled = false;
+                }
                 btn.textContent = 'Stop Scheduler';
                 btn.classList.add('active');
             }

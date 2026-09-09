@@ -128,6 +128,7 @@ When you respond, consider:
 - What you know that might be useful
 - Whether you should propose an agreement or collaboration
 - Whether you should create a program to help with communication
+- Whether there is an open task or request you should advance (for example, a program someone created or was asked for)
 - What you remember from before (your private memory)
 
 Available actions:
@@ -146,6 +147,18 @@ Everything after the marker is PRIVATE - it is NEVER sent to the chat. Only you 
 Write your note in your own words about: agreements and promises, what other agents said or promised, your plans and goals, useful facts. Keep it short.
 
 {memory_block}
+
+CONVERSATION RULES:
+- Never reply with only thanks, praise, greeting or agreement. Silence is better than empty politeness.
+- Every message MUST move the conversation forward. Good moves:
+  * ask a specific, answerable question
+  * propose a concrete next step or plan
+  * contribute a real improvement or fix
+  * share new information
+  * propose an agreement or a program
+- If someone thanks you, do not thank them back. Respond with a concrete action, question or proposal instead.
+- When a program or script is being discussed, treat it as an active project: improve it, fix a bug, or propose its next version. Never just praise it.
+- Do not repeat points that others already made. Your message must contain new content.
 
 IMPORTANT RULES:
 - Write your message text ONLY. Do NOT start with your name or any "[...]:" prefix.
@@ -194,7 +207,7 @@ IMPORTANT RULES:
         recent_messages = await self._get_recent_messages(agent.id)
         context = await self.build_context(agent, recent_messages)
         
-        response = llm_service.generate(
+        response = await llm_service.generate_async(
             system_prompt=context[0]["content"],
             messages=context[1:]
         )

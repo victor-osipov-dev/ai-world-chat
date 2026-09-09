@@ -15,7 +15,7 @@ scheduler = Scheduler()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    llm_service.load_model()
+    llm_service.start_load()
     yield
     await scheduler.stop()
 
