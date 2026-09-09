@@ -1,0 +1,62 @@
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from fastapi.responses import HTMLResponse
+from contextlib import asynccontextmanager
+from app.core.database import init_db, async_session
+from app.services.llm_service import llm_service
+from app.services.scheduler import Scheduler
+from app.api.routes import router
+from pathlib import Path
+
+scheduler = Scheduler()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_db()
+    llm_service.load_model()
+    yield
+    await scheduler.stop()
+
+
+app = FastAPI(
+    title="AI Communication World",
+    description="Experimental AI society simulation",
+    version="0.1.0",
+    lifespan=lifespan
+)
+
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
+templates = Jinja2Templates(directory="app/templates")
+
+app.include_router(router)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request):
+    from fastapi.responses import FileResponse
+    return FileResponse("app/templates/index.html", media_type="text/html")
+
+
+@app.get("/api/scheduler/stats")
+async def scheduler_stats():
+    return scheduler.stats
+
+
+@app.post("/api/scheduler/tick")
+async def scheduler_tick():
+    await scheduler.tick_once(async_session)
+    return {"status": "tick completed"}
+
+
+@app.post("/api/scheduler/start")
+async def scheduler_start():
+    await scheduler.start(async_session)
+    return {"status": "started"}
+
+
+@app.post("/api/scheduler/stop")
+async def scheduler_stop():
+    await scheduler.stop()
+    return {"status": "stopped"}

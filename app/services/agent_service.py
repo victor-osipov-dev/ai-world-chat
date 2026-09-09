@@ -1,0 +1,423 @@
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from app.models.models import Agent, Message, Program, Agreement
+from app.services.llm_service import llm_service
+from app.core.config import settings
+from datetime import datetime
+from difflib import SequenceMatcher
+import re
+import json
+import random
+import logging
+
+logger = logging.getLogger(__name__)
+
+TOPICS = [
+    "Jazz", "Astrophysics", "Football", "Game Design", "History",
+    "Biology", "Mathematics", "Astronomy", "Cinema", "Literature",
+    "Programming", "Art", "Psychology", "Technology", "Geography"
+]
+
+FIRST_NAMES = [
+    "Amelia", "Liam", "Emma", "Noah", "Olivia", "Lucas", "Ava", "Mateo",
+    "Sofia", "Ethan", "Mia", "Daniel", "Isabella", "Henry", "Elena",
+    "Gabriel", "Luna", "Samuel", "Camila", "Hugo", "Nora", "Leo",
+    "Vera", "Oscar", "Iris", "Felix", "Clara", "Milo", "Aria", "Victor",
+    "Nina", "Marco", "Lena", "Theo", "Zara", "Julian", "Maya", "Adam",
+    "Eva", "Kai", "Rosa", "Felix", "Aurora", "Finn", "Selma", "Jonas",
+    "Ines", "Ruben", "Lucia", "Bruno", "Tessa", "Erik", "Alba", "Nils",
+    "Ida", "Omar", "Freya", "Axel", "Mona", "Casper", "Elsa", "Dario"
+]
+
+LAST_NAMES = [
+    "Hart", "Sullivan", "Marsh", "Delgado", "Fontaine", "Kovac", "Aoki",
+    "Moreau", "Larsen", "Costa", "Voss", "Lindberg", "Rossi", "Nakamura",
+    "Fischer", "Ortega", "Volkov", "Marston", "Petrov", "Schoen", "Duval",
+    "Romano", "Berg", "Hidalgo", "Weiss", "Nielsen", "Castro", "Roux",
+    "Keller", "Mendes", "Schuster", "Ibarra", "Winter", "Almeida", "Brandt",
+    "Vargas", "Holm", "Duarte", "Seiler", "Barros", "Muller", "Reyes",
+    "Lindqvist", "Fontaine", "Krause", "Santos", "Graves", "Novak", "Lima",
+    "Steiner", "Vega", "Hoffmann", "Sorensen", "Cruz", "Bauer", "Marino",
+    "Solberg", "Aguilar", "Kohler", "Navarro", "Winters", "Pereira", "King"
+]
+
+
+class AgentService:
+    def __init__(self, session: AsyncSession):
+        self.session = session
+    
+    async def create_agent(self, name: str = None, topic: str = None) -> Agent:
+        if topic is None:
+            topic = TOPICS[random.randint(0, len(TOPICS) - 1)]
+        
+        if not name or re.search(r'(Agent[_ ]?)\d+', name):
+            name = await self._generate_unique_name()
+        else:
+            existing = await self.get_agent_by_name(name)
+            if existing:
+                name = await self._generate_unique_name()
+        
+        knowledge = f"You have deep knowledge about {topic}. Share your expertise when relevant in conversations."
+        
+        agent = Agent(
+            name=name,
+            topic=topic,
+            knowledge=knowledge,
+            memory=[]
+        )
+        self.session.add(agent)
+        await self.session.commit()
+        await self.session.refresh(agent)
+        logger.info(f"Created agent {name} with topic {topic}")
+        return agent
+    
+    async def _generate_unique_name(self) -> str:
+        existing = await self.list_agents()
+        taken = {a.name.lower() for a in existing}
+        attempts = 0
+        while attempts < 200:
+            first = random.choice(FIRST_NAMES)
+            last = random.choice(LAST_NAMES)
+            full = f"{first} {last}"
+            if full.lower() not in taken:
+                return full
+            attempts += 1
+        return f"{random.choice(FIRST_NAMES)}_{random.randint(1000, 9999)}"
+    
+    async def get_agent(self, agent_id: int) -> Agent | None:
+        result = await self.session.execute(select(Agent).where(Agent.id == agent_id))
+        return result.scalar_one_or_none()
+    
+    async def get_agent_by_name(self, name: str) -> Agent | None:
+        result = await self.session.execute(select(Agent).where(Agent.name == name))
+        return result.scalar_one_or_none()
+    
+    async def list_agents(self) -> list[Agent]:
+        result = await self.session.execute(select(Agent))
+        return list(result.scalars().all())
+    
+    async def build_context(self, agent: Agent, recent_messages: list[Message]) -> list[dict]:
+        messages = []
+        agents = await self.list_agents()
+        roster = ", ".join(a.name for a in agents if a.id != agent.id) or "nobody else"
+        real_names = {a.name.lower() for a in agents}
+        
+        corrections = await self._get_corrections(agent, real_names)
+        correction_block = ""
+        if corrections:
+            lines = [
+                f'Earlier you mentioned "{name}" - that person does not exist in this world. Never repeat this name.'
+                for name in corrections
+            ]
+            lines.append("If you made this mistake, briefly acknowledge and correct it in your next message.")
+            correction_block = "\n" + "\n".join(lines) + "\n"
+        
+        memory_block = self._format_memory(agent.memory)
+        
+        system_prompt = f"""{settings.system_prompt}
+
+You are {agent.name}.
+Your area of expertise: {agent.topic}.
+Your knowledge: {agent.knowledge}
+
+Only these participants exist in this world: {roster}.
+Never address or mention anyone not on this list - they do not exist. Do not invent names.
+{correction_block}
+When you respond, consider:
+- Who you're talking to
+- What you know that might be useful
+- Whether you should propose an agreement or collaboration
+- Whether you should create a program to help with communication
+- What you remember from before (your private memory)
+
+Available actions:
+- Send a message to the chat
+- Create a program (if you think it would help)
+- Propose an agreement to another agent
+- Share a program you created
+- Record a private memory note for yourself. Append it AFTER your public message using this syntax:
+
+[PRIVATE MEMORY] your note here
+[PRIVATE MEMORY] - your note here
+[PRIVATE MEMORY]
+Note: your note here
+
+Everything after the marker is PRIVATE - it is NEVER sent to the chat. Only you will see it.
+Write your note in your own words about: agreements and promises, what other agents said or promised, your plans and goals, useful facts. Keep it short.
+
+{memory_block}
+
+IMPORTANT RULES:
+- Write your message text ONLY. Do NOT start with your name or any "[...]:" prefix.
+- Never copy or repeat sentences from other agents' messages, from your own earlier messages, or from these instructions. Write every message from scratch, in your own words.
+- Only talk to agents that actually exist.
+- Keep your message under 120 words, natural and to the point.
+"""
+        messages.append({"role": "system", "content": system_prompt})
+        
+        for msg in recent_messages[-20:]:
+            role = "assistant" if msg.sender_id == agent.id else "user"
+            content = f"[{msg.sender.name}]: {msg.content}"
+            messages.append({"role": role, "content": content})
+        
+        if corrections:
+            corr_text = " ".join(
+                f'You earlier said "{name}" - that person does not exist in this world. Never mention {name} again.'
+                for name in corrections
+            )
+            messages.append({"role": "system", "content": "IMPORTANT correction: " + corr_text})
+        
+        return messages
+
+    async def _get_corrections(self, agent: Agent, real_names: set[str]) -> list[str]:
+        recent = await self._get_recent_messages(agent.id, limit=30)
+        fake = set()
+        for msg in recent:
+            if msg.sender_id != agent.id:
+                continue
+            fake |= self._detect_fake_names(msg.content or "", real_names)
+        return sorted(fake)
+
+    def _format_memory(self, memory: list | None) -> str:
+        if not memory:
+            return ""
+        lines = [
+            "Your private memory (background, only for you):"
+        ]
+        for entry in list(memory)[-10:]:
+            entry_type = entry.get("type", "note") if isinstance(entry, dict) else "note"
+            content = entry.get("content", entry) if isinstance(entry, dict) else entry
+            lines.append(f"* {entry_type}: {content}")
+        return "\n".join(lines)
+    
+    async def think_and_respond(self, agent: Agent) -> dict | None:
+        recent_messages = await self._get_recent_messages(agent.id)
+        context = await self.build_context(agent, recent_messages)
+        
+        response = llm_service.generate(
+            system_prompt=context[0]["content"],
+            messages=context[1:]
+        )
+        
+        response = self._clean_prefixes(response)
+        response, private_note = self._split_private(response)
+        if not response:
+            response = "I have nothing to add right now."
+        
+        action = self._parse_action(response, agent.id)
+        
+        try:
+            warnings = await self._check_mentioned_agents(action["content"])
+        except Exception:
+            warnings = []
+        
+        new_memory = []
+        if private_note:
+            new_memory.append({
+                "type": "note",
+                "content": private_note,
+                "created_at": datetime.utcnow().isoformat()
+            })
+        
+        real_names = await self._real_mentions(action["content"])
+        for name in real_names:
+            new_memory.append({
+                "type": "partner",
+                "content": f"I talked with {name}.",
+                "created_at": datetime.utcnow().isoformat()
+            })
+        
+        if action["type"] == "create_program":
+            new_memory.append({
+                "type": "plan",
+                "content": f"I created program '{action['name']}' ({action['purpose']}).",
+                "created_at": datetime.utcnow().isoformat()
+            })
+        
+        duplicate = False
+        if action["type"] == "message":
+            duplicate = await self._is_duplicate(action["content"])
+            if duplicate:
+                new_memory.append({
+                    "type": "note",
+                    "content": "My last message was rejected as a duplicate of earlier messages. I must say something completely new next time.",
+                    "created_at": datetime.utcnow().isoformat()
+                })
+                action["duplicate_skipped"] = True
+        
+        await self._append_memory(agent, new_memory)
+        
+        if action["type"] == "message":
+            if duplicate:
+                action["content"] = None
+            else:
+                message = Message(
+                    sender_id=agent.id,
+                    content=action["content"],
+                    message_type="chat",
+                    extra_data={"warnings": warnings} if warnings else {}
+                )
+                self.session.add(message)
+        
+        elif action["type"] == "create_program":
+            program = Program(
+                author_id=agent.id,
+                name=action["name"],
+                purpose=action["purpose"],
+                code=action["code"]
+            )
+            self.session.add(program)
+            
+            share_message = Message(
+                sender_id=agent.id,
+                content=f"I created a program: {action['name']}\nPurpose: {action['purpose']}\n\nCode:\n{action['code']}",
+                message_type="program_share",
+                extra_data={"program_name": action["name"], "warnings": warnings}
+            )
+            self.session.add(share_message)
+        
+        agent.last_active = datetime.utcnow()
+        await self.session.commit()
+        
+        return {**action, "private_note": private_note, "memory_added": len(new_memory)}
+
+    def _split_private(self, response: str) -> tuple[str, str | None]:
+        parts = re.split(
+            r'\[?(?:PRIVATE (?:MEMORY|NOTE))\]?\s*[:—–]?[\s\-—–]*',
+            response,
+            maxsplit=1,
+            flags=re.IGNORECASE
+        )
+        if len(parts) == 1:
+            return response.strip(), None
+        public = parts[0].strip()
+        note = parts[1].strip()
+        note = re.sub(r'^(?:note|info):\s*', '', note, flags=re.IGNORECASE).strip()
+        return public, note or None
+
+    async def _append_memory(self, agent: Agent, entries: list[dict]) -> None:
+        if not entries:
+            return
+        existing = {(m.get("type"), m.get("content")) for m in (agent.memory or []) if isinstance(m, dict)}
+        memory = list(agent.memory or [])
+        for entry in entries:
+            if (entry.get("type"), entry.get("content")) in existing:
+                continue
+            memory.append(entry)
+            existing.add((entry.get("type"), entry.get("content")))
+        agent.memory = memory[-settings.memory_limit:]
+
+    async def _real_mentions(self, content: str) -> list[str]:
+        if not content:
+            return []
+        agents = await self.list_agents()
+        found = set()
+        for a in agents:
+            if re.search(r'\b' + re.escape(a.name) + r'\b', content, re.IGNORECASE):
+                found.add(a.name)
+        
+        first_counts: dict[str, int] = {}
+        first_to_agent: dict[str, str] = {}
+        for a in agents:
+            first = a.name.split()[0].lower()
+            first_counts[first] = first_counts.get(first, 0) + 1
+            first_to_agent.setdefault(first, a.name)
+        for first, agent_name in first_to_agent.items():
+            if agent_name in found or first_counts[first] > 1:
+                continue
+            if re.search(r'\b' + re.escape(first) + r'\b', content, re.IGNORECASE):
+                found.add(agent_name)
+        return sorted(found)
+    
+    async def _check_mentioned_agents(self, content: str) -> list[str]:
+        if not content:
+            return []
+        
+        real = {a.name.lower() for a in await self.list_agents()}
+        fake = self._detect_fake_names(content, real)
+        
+        if fake:
+            logger.warning(f"Message mentions non-existent agent(s): {sorted(fake)}")
+        
+        return sorted(fake)
+    
+    def _detect_fake_names(self, content: str, real_names: set[str]) -> set[str]:
+        fake = set()
+        for m in re.finditer(r'\b(Agent[_ ]?)\d+\b', content):
+            fake.add(m.group(0))
+        for m in re.finditer(r'\b([A-Z][a-z]+) ([A-Z][a-z]+)\b', content):
+            full = f"{m.group(1)} {m.group(2)}"
+            if full.lower() in real_names:
+                continue
+            if m.group(1) in FIRST_NAMES:
+                fake.add(full)
+        return fake
+    
+    async def _is_duplicate(self, content: str, limit: int = 5, threshold: float = 0.8) -> bool:
+        if not content:
+            return True
+        recent = await self._get_recent_messages(0, limit=limit)
+        needle = content.lower()
+        for msg in recent:
+            prev = (msg.content or "").lower()
+            if not prev:
+                continue
+            if SequenceMatcher(None, needle, prev).ratio() >= threshold:
+                return True
+        return False
+    
+    def _clean_prefixes(self, response: str) -> str:
+        text = response.strip()
+        patterns = [
+            re.compile(r'^\[([^\]]+)\]:?\s*'),
+            re.compile(r'^(Agent[_ ]?\d+):\s*'),
+            re.compile(r'^([A-Z][a-z]+(?: [A-Z][a-z]+)?):\s*'),
+        ]
+        while True:
+            stripped = False
+            for pat in patterns:
+                m = pat.match(text)
+                if m:
+                    text = text[m.end():].strip()
+                    stripped = True
+                    break
+            if not stripped:
+                break
+        return text
+    
+    def _parse_action(self, response: str, agent_id: int) -> dict:
+        response_lower = response.lower()
+        
+        if "create program:" in response_lower or "create_program:" in response_lower:
+            lines = response.split("\n")
+            name = "UnnamedProgram"
+            purpose = ""
+            code = ""
+            
+            for line in lines:
+                if line.lower().startswith("name:"):
+                    name = line.split(":", 1)[1].strip()
+                elif line.lower().startswith("purpose:"):
+                    purpose = line.split(":", 1)[1].strip()
+                elif line.lower().startswith("code:"):
+                    code = "\n".join(lines[lines.index(line)+1:])
+            
+            return {
+                "type": "create_program",
+                "name": name,
+                "purpose": purpose,
+                "code": code or "pass"
+            }
+        
+        return {
+            "type": "message",
+            "content": response
+        }
+    
+    async def _get_recent_messages(self, agent_id: int, limit: int = 20) -> list[Message]:
+        result = await self.session.execute(
+            select(Message)
+            .order_by(Message.created_at.desc())
+            .limit(limit)
+        )
+        return list(reversed(result.scalars().all()))

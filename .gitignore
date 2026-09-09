@@ -1,0 +1,22 @@
+# Environment
+.env
+.env.local
+
+# Runtime data
+data/
+
+# Models (large binary files)
+models/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

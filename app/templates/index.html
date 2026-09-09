@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Communication World</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #0a0a0f;
+            color: #e0e0e0;
+        }
+        .container {
+            display: grid;
+            grid-template-columns: 280px 1fr 300px;
+            height: 100vh;
+            gap: 1px;
+            background: #1a1a2e;
+        }
+        .panel {
+            background: #0f0f1a;
+            padding: 16px;
+            overflow-y: auto;
+        }
+        .panel-title {
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            color: #4a9eff;
+            margin-bottom: 16px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #1a1a2e;
+        }
+        .agent-item {
+            padding: 10px 12px;
+            margin: 4px 0;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background 0.2s;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .agent-item:hover {
+            background: #1a1a2e;
+        }
+        .agent-item.selected {
+            background: #1a2a4a;
+            border-left: 3px solid #4a9eff;
+        }
+        .agent-name {
+            font-weight: 500;
+        }
+        .agent-topic {
+            font-size: 11px;
+            color: #888;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #4ade80;
+        }
+        .status-dot.inactive {
+            background: #666;
+        }
+        .chat-area {
+            display: flex;
+            flex-direction: column;
+        }
+        .chat-header {
+            padding: 12px 16px;
+            background: #12121f;
+            border-bottom: 1px solid #1a1a2e;
+            font-size: 14px;
+            color: #888;
+        }
+        .chat-messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 16px;
+        }
+        .message {
+            margin: 12px 0;
+            padding: 10px 14px;
+            background: #12121f;
+            border-radius: 8px;
+            max-width: 80%;
+        }
+        .message.own {
+            background: #1a2a4a;
+            margin-left: auto;
+        }
+        .message-header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 6px;
+        }
+        .message-sender {
+            font-size: 12px;
+            font-weight: 600;
+            color: #4a9eff;
+        }
+        .message-time {
+            font-size: 10px;
+            color: #666;
+        }
+        .message-content {
+            font-size: 13px;
+            line-height: 1.5;
+        }
+        .message-type {
+            font-size: 10px;
+            color: #f59e0b;
+            margin-top: 4px;
+        }
+        .message-warning {
+            font-size: 11px;
+            color: #f87171;
+            background: #3b1212;
+            border: 1px solid #7f1d1d;
+            border-radius: 4px;
+            padding: 4px 8px;
+            margin-top: 6px;
+        }
+        .chat-input {
+            padding: 12px 16px;
+            background: #12121f;
+            border-top: 1px solid #1a1a2e;
+            display: flex;
+            gap: 8px;
+        }
+        .chat-input input {
+            flex: 1;
+            background: #1a1a2e;
+            border: 1px solid #2a2a3e;
+            padding: 10px 14px;
+            border-radius: 6px;
+            color: #e0e0e0;
+            font-size: 13px;
+        }
+        .chat-input input:focus {
+            outline: none;
+            border-color: #4a9eff;
+        }
+        .chat-input button {
+            background: #4a9eff;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            color: white;
+            cursor: pointer;
+            font-size: 13px;
+        }
+        .chat-input button:hover {
+            background: #3a8eef;
+        }
+        .info-panel {
+            font-size: 12px;
+        }
+        .info-section {
+            margin-bottom: 20px;
+        }
+        .info-label {
+            color: #666;
+            margin-bottom: 4px;
+        }
+        .info-value {
+            color: #e0e0e0;
+            font-weight: 500;
+        }
+        .stat-card {
+            background: #12121f;
+            padding: 12px;
+            border-radius: 6px;
+            margin: 8px 0;
+        }
+        .stat-value {
+            font-size: 24px;
+            font-weight: 600;
+            color: #4a9eff;
+        }
+        .stat-label {
+            font-size: 11px;
+            color: #888;
+        }
+        .controls {
+            padding: 12px 16px;
+            background: #12121f;
+            border-top: 1px solid #1a1a2e;
+            display: flex;
+            gap: 8px;
+        }
+        .controls button {
+            flex: 1;
+            padding: 8px;
+            border: 1px solid #2a2a3e;
+            background: #1a1a2e;
+            color: #e0e0e0;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 11px;
+        }
+        .controls button:hover {
+            background: #2a2a4e;
+        }
+        .controls button.active {
+            background: #4a9eff;
+            border-color: #4a9eff;
+        }
+        .programs-list, .agreements-list, .memory-list {
+            max-height: 150px;
+            overflow-y: auto;
+        }
+        .program-item, .agreement-item, .memory-item {
+            padding: 8px;
+            background: #12121f;
+            border-radius: 4px;
+            margin: 4px 0;
+            font-size: 11px;
+        }
+        .memory-item {
+            border-left: 2px solid #a78bfa;
+            background: #151024;
+        }
+        .memory-type {
+            color: #a78bfa;
+            font-size: 10px;
+            margin-bottom: 2px;
+        }
+        .program-name {
+            color: #4ade80;
+            font-weight: 500;
+        }
+        .agreement-title {
+            color: #f59e0b;
+            font-weight: 500;
+        }
+        .create-form {
+            padding: 12px;
+            background: #12121f;
+            border-radius: 6px;
+            margin-top: 12px;
+        }
+        .create-form input, .create-form textarea {
+            width: 100%;
+            background: #1a1a2e;
+            border: 1px solid #2a2a3e;
+            padding: 8px;
+            border-radius: 4px;
+            color: #e0e0e0;
+            margin: 4px 0;
+            font-size: 12px;
+        }
+        .create-form button {
+            width: 100%;
+            padding: 8px;
+            background: #4a9eff;
+            border: none;
+            border-radius: 4px;
+            color: white;
+            cursor: pointer;
+            margin-top: 8px;
+        }
+        #agent-detail {
+            display: none;
+        }
+        #agent-detail.active {
+            display: block;
+        }
+        .back-btn {
+            background: none;
+            border: none;
+            color: #4a9eff;
+            cursor: pointer;
+            margin-bottom: 12px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="panel" id="agents-panel">
+            <div class="panel-title">Agents</div>
+            <div id="agents-list"></div>
+            <div class="create-form">
+                <input type="text" id="new-agent-name" placeholder="Name (optional, auto-generated)">
+                <button onclick="createAgent()">Create Agent</button>
+            </div>
+        </div>
+        
+        <div class="panel chat-area">
+            <div class="chat-header" id="chat-header">Global Chat</div>
+            <div class="chat-messages" id="chat-messages"></div>
+            <div class="chat-input">
+                <input type="text" id="message-input" placeholder="Type a message...">
+                <button onclick="sendMessage()">Send</button>
+            </div>
+            <div class="controls">
+                <button onclick="tickOnce()">Tick Once</button>
+                <button id="scheduler-btn" onclick="toggleScheduler()">Start Scheduler</button>
+            </div>
+        </div>
+        
+        <div class="panel info-panel">
+            <div id="world-info">
+                <div class="panel-title">World Statistics</div>
+                <div class="stat-card">
+                    <div class="stat-value" id="stat-agents">0</div>
+                    <div class="stat-label">Agents</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="stat-messages">0</div>
+                    <div class="stat-label">Messages</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="stat-ticks">0</div>
+                    <div class="stat-label">Ticks</div>
+                </div>
+            </div>
+            
+            <div id="agent-detail">
+                <button class="back-btn" onclick="showWorldInfo()">← Back to World</button>
+                <div class="panel-title" id="detail-name">Agent</div>
+                
+                <div class="info-section">
+                    <div class="info-label">Topic</div>
+                    <div class="info-value" id="detail-topic">-</div>
+                </div>
+                
+                <div class="info-section">
+                    <div class="info-label">Messages</div>
+                    <div class="info-value" id="detail-messages">0</div>
+                </div>
+                
+                <div class="info-section">
+                    <div class="info-label">Partners</div>
+                    <div class="info-value" id="detail-partners">0</div>
+                </div>
+                
+                <div class="info-section">
+                    <div class="info-label">Programs</div>
+                    <div class="programs-list" id="detail-programs"></div>
+                </div>
+                
+                <div class="info-section">
+                    <div class="info-label">Agreements</div>
+                    <div class="agreements-list" id="detail-agreements"></div>
+                </div>
+                
+                <div class="info-section">
+                    <div class="info-label">🔒 Private Memory</div>
+                    <div class="memory-list" id="detail-memory"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let agents = [];
+        let selectedAgent = null;
+        let messages = [];
+        let schedulerRunning = false;
+
+        async function loadAgents() {
+            const res = await fetch('/api/agents');
+            agents = await res.json();
+            renderAgents();
+            document.getElementById('stat-agents').textContent = agents.length;
+        }
+
+        function renderAgents() {
+            const list = document.getElementById('agents-list');
+            list.innerHTML = agents.map(a => `
+                <div class="agent-item ${selectedAgent?.id === a.id ? 'selected' : ''}" 
+                     onclick="selectAgent(${a.id})">
+                    <div>
+                        <div class="agent-name">${a.name}</div>
+                        <div class="agent-topic">${a.topic}</div>
+                    </div>
+                    <div class="status-dot ${a.is_active ? '' : 'inactive'}"></div>
+                </div>
+            `).join('');
+        }
+
+        async function selectAgent(id) {
+            const res = await fetch(`/api/agents/${id}`);
+            selectedAgent = await res.json();
+            renderAgents();
+            showAgentDetail();
+        }
+
+        function showAgentDetail() {
+            document.getElementById('world-info').style.display = 'none';
+            document.getElementById('agent-detail').classList.add('active');
+            document.getElementById('detail-name').textContent = selectedAgent.name;
+            document.getElementById('detail-topic').textContent = selectedAgent.topic;
+            document.getElementById('detail-messages').textContent = selectedAgent.message_count;
+            document.getElementById('detail-partners').textContent = selectedAgent.conversation_partners.length;
+            
+            document.getElementById('detail-programs').innerHTML = selectedAgent.programs.map(p => `
+                <div class="program-item">
+                    <div class="program-name">${p.name}</div>
+                    <div>${p.purpose}</div>
+                </div>
+            `).join('') || '<div style="color: #666">No programs</div>';
+            
+            document.getElementById('detail-agreements').innerHTML = selectedAgent.agreements.map(a => `
+                <div class="agreement-item">
+                    <div class="agreement-title">${a.title}</div>
+                    <div>${a.description}</div>
+                </div>
+            `).join('') || '<div style="color: #666">No agreements</div>';
+            
+            document.getElementById('detail-memory').innerHTML = (selectedAgent.memory || []).slice(-10).reverse().map(m => `
+                <div class="memory-item">
+                    <div class="memory-type">[${m.type}] ${new Date(m.created_at).toLocaleString()}</div>
+                    <div>${m.content}</div>
+                </div>
+            `).join('') || '<div style="color: #666">No private memory</div>';
+        }
+
+        function showWorldInfo() {
+            document.getElementById('world-info').style.display = 'block';
+            document.getElementById('agent-detail').classList.remove('active');
+        }
+
+        async function loadMessages() {
+            const res = await fetch('/api/messages?limit=50');
+            messages = await res.json();
+            renderMessages();
+            document.getElementById('stat-messages').textContent = messages.length;
+        }
+
+        function renderMessages() {
+            const container = document.getElementById('chat-messages');
+            container.innerHTML = messages.map(m => `
+                <div class="message ${m.sender_id === selectedAgent?.id ? 'own' : ''}">
+                    <div class="message-header">
+                        <span class="message-sender">${m.sender_name}</span>
+                        <span class="message-time">${new Date(m.created_at).toLocaleTimeString()}</span>
+                    </div>
+                    <div class="message-content">${m.content}</div>
+                    ${m.message_type !== 'chat' ? `<div class="message-type">[${m.message_type}]</div>` : ''}
+                    ${m.extra_data && m.extra_data.warnings && m.extra_data.warnings.length ? `<div class="message-warning">⚠ ${m.extra_data.warnings.join('; ')}</div>` : ''}
+                </div>
+            `).join('');
+            container.scrollTop = container.scrollHeight;
+        }
+
+        async function sendMessage() {
+            const input = document.getElementById('message-input');
+            const content = input.value.trim();
+            if (!content) return;
+            
+            const senderId = selectedAgent?.id || 1;
+            await fetch('/api/messages', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({sender_id: senderId, content})
+            });
+            
+            input.value = '';
+            await loadMessages();
+        }
+
+        async function createAgent() {
+            const name = document.getElementById('new-agent-name').value.trim();
+            
+            const body = name ? {name} : {};
+            await fetch('/api/agents', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body)
+            });
+            
+            document.getElementById('new-agent-name').value = '';
+            await loadAgents();
+        }
+
+        async function tickOnce() {
+            await fetch('/api/scheduler/tick', {method: 'POST'});
+            await loadMessages();
+            await loadStats();
+        }
+
+        async function toggleScheduler() {
+            const btn = document.getElementById('scheduler-btn');
+            if (schedulerRunning) {
+                await fetch('/api/scheduler/stop', {method: 'POST'});
+                btn.textContent = 'Start Scheduler';
+                btn.classList.remove('active');
+            } else {
+                await fetch('/api/scheduler/start', {method: 'POST'});
+                btn.textContent = 'Stop Scheduler';
+                btn.classList.add('active');
+            }
+            schedulerRunning = !schedulerRunning;
+        }
+
+        async function loadStats() {
+            const res = await fetch('/api/scheduler/stats');
+            const stats = await res.json();
+            document.getElementById('stat-ticks').textContent = stats.total_ticks || 0;
+        }
+
+        document.getElementById('message-input').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+
+        loadAgents();
+        loadMessages();
+        loadStats();
+        
+        setInterval(() => {
+            loadMessages();
+            loadStats();
+        }, 5000);
+    </script>
+</body>
+</html>
