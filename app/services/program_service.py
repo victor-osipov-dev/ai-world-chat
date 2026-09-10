@@ -31,21 +31,25 @@ class ProgramService:
     
     async def list_programs(self, limit: int = 50) -> list[dict]:
         result = await self.session.execute(
-            select(Program).order_by(Program.created_at.desc()).limit(limit)
+            select(Program, Agent.name)
+            .join(Agent, Agent.id == Program.author_id)
+            .order_by(Program.created_at.desc())
+            .limit(limit)
         )
-        programs = list(result.scalars().all())
+        rows = result.all()
         
         return [
             {
                 "id": p.id,
                 "author_id": p.author_id,
+                "author_name": author_name,
                 "name": p.name,
                 "purpose": p.purpose,
                 "code": p.code,
                 "version": p.version,
                 "created_at": p.created_at.isoformat() if p.created_at else None
             }
-            for p in programs
+            for p, author_name in rows
         ]
     
     async def get_programs_by_agent(self, agent_id: int) -> list[dict]:

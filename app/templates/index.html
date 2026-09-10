@@ -307,6 +307,78 @@
             margin-bottom: 12px;
             font-size: 12px;
         }
+        .panel-count {
+            color: #555;
+            font-size: 11px;
+            letter-spacing: 0;
+        }
+        #all-programs {
+            margin-top: 20px;
+        }
+        .program-card {
+            background: #12121f;
+            border: 1px solid #1a1a2e;
+            border-radius: 6px;
+            padding: 10px 12px;
+            margin-bottom: 8px;
+        }
+        .program-card-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+        .program-name {
+            font-size: 12px;
+        }
+        .program-version {
+            font-size: 10px;
+            color: #666;
+        }
+        .program-author {
+            font-size: 11px;
+            color: #4a9eff;
+            margin-top: 2px;
+        }
+        .program-purpose {
+            font-size: 11px;
+            color: #aaa;
+            margin-top: 4px;
+        }
+        .program-meta {
+            font-size: 10px;
+            color: #666;
+            margin-top: 4px;
+        }
+        .program-code-details {
+            margin-top: 6px;
+        }
+        .program-code-details summary {
+            font-size: 11px;
+            color: #4a9eff;
+            cursor: pointer;
+        }
+        .program-code {
+            background: #0a0a12;
+            border: 1px solid #1a1a2e;
+            border-radius: 4px;
+            padding: 8px;
+            font-family: Consolas, monospace;
+            font-size: 10px;
+            line-height: 1.4;
+            overflow-x: auto;
+            color: #7ee787;
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 300px;
+            overflow-y: auto;
+            margin-top: 6px;
+        }
+        .empty {
+            font-size: 11px;
+            color: #666;
+            padding: 4px 0;
+        }
     </style>
 </head>
 <body>
@@ -355,6 +427,11 @@
                 </div>
             </div>
             
+            <div id="all-programs">
+                <div class="panel-title">Programs <span class="panel-count" id="program-count"></span></div>
+                <div id="programs-list"><div class="empty">No programs.</div></div>
+            </div>
+            
             <div id="agent-detail">
                 <button class="back-btn" onclick="showWorldInfo()">← Back to World</button>
                 <div class="panel-title" id="detail-name">Agent</div>
@@ -397,6 +474,8 @@
         let selectedAgent = null;
         let messages = [];
         let schedulerRunning = false;
+        let programs = [];
+        let lastProgramsKey = '';
 
         const chatContainer = document.getElementById('chat-messages');
         const chatSpacer = document.getElementById('chat-spacer');
@@ -407,6 +486,45 @@
         const OVERSCAN = 4;
         const GAP = 12;
         const DEFAULT_H = 72;
+
+        function escapeHtml(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[c]);
+        }
+
+        async function loadPrograms() {
+            try {
+                const res = await fetch('/api/programs?limit=100');
+                programs = await res.json();
+            } catch {
+                return;
+            }
+            const key = programs.length + ':' + (programs.length ? programs[0].id : 0);
+            if (key === lastProgramsKey) return;
+            lastProgramsKey = key;
+            renderPrograms();
+        }
+
+        function renderPrograms() {
+            const list = document.getElementById('programs-list');
+            document.getElementById('program-count').textContent = '(' + programs.length + ')';
+            list.innerHTML = programs.map(p => `
+                <div class="program-card">
+                    <div class="program-card-head">
+                        <span class="program-name">${escapeHtml(p.name)}</span>
+                        <span class="program-version">v${p.version ?? 1}</span>
+                    </div>
+                    <div class="program-author">by ${escapeHtml(p.author_name || ('Agent ' + p.author_id))}</div>
+                    <div class="program-purpose">${escapeHtml(p.purpose || '')}</div>
+                    <div class="program-meta">${p.created_at ? new Date(p.created_at).toLocaleString() : ''}</div>
+                    <details class="program-code-details">
+                        <summary>View code (${String(p.code || '').split('\n').length} lines)</summary>
+                        <pre class="program-code">${escapeHtml(p.code || '')}</pre>
+                    </details>
+                </div>
+            `).join('') || '<div class="empty">No programs.</div>';
+        }
 
         async function loadAgents() {
             const res = await fetch('/api/agents');
@@ -646,6 +764,7 @@
             btn.textContent = 'Run one tick';
             await loadMessages();
             await loadStats();
+            await loadPrograms();
         }
 
         async function syncSchedulerButton() {
@@ -741,10 +860,12 @@
         loadMessages();
         loadStats();
         loadModels();
+        loadPrograms();
         
         setInterval(() => {
             loadMessages();
             loadStats();
+            loadPrograms();
         }, 5000);
     </script>
 </body>

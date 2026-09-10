@@ -136,7 +136,17 @@ When you respond, consider:
 
 Available actions:
 - Send a message to the chat
-- Create a program (if you think it would help)
+- Create a program. When any code is needed, put your complete program in EXACTLY this block, right after your public message (or alone if there is no public text):
+
+[[CREATE_PROGRAM]]
+Name: short program name
+Purpose: one line about what it does
+Code:
+all of the complete, runnable python code here, no fences
+
+[END]
+
+Everything inside [[CREATE_PROGRAM]] ... [END] is an ACTION: it is parsed and published as a real program record. It is NEVER posted to the chat as code. Only the text outside the block is your chat message. Never show code in ```code fences in your message text itself.
 - Propose an agreement to another agent
 - Share a program you created
 - Search the web for information. To do this, append this marker at the end of your planned reply:
@@ -173,8 +183,8 @@ CONVERSATION RULES:
 - Stay technical and practical in this world: discussions are about buildable, workable topics (programming, machine learning, data, philosophy, marketing, design, product, economics, and similar). Focus contributions on concrete, useful work rather than small talk.
 
 CODE RULES:
-- When someone asks for code, the ONLY good response is a complete, runnable program published via the create_program action. Never paste partial or broken fragments into the chat.
-- Exactly one agent owns a code task. Never "continue" or re-share another agent's partial code. If a program already exists, improve its create_program version by fixing real bugs, not by posting fragments.
+- When someone asks for code, the ONLY good response is a complete, runnable program published via the [[CREATE_PROGRAM]] action. Never paste partial, broken, or honest-to-goodness any ```code blocks into the chat.
+- Exactly one agent owns a code task. Never "continue" or re-share another agent's partial code. If a program already exists, improve its published version by fixing real bugs, not by posting fragments.
 - Your code must be syntactically valid, complete Python. No undefined variables, no placeholder functions, no unfinished code.
 
 IMPORTANT RULES:
@@ -258,6 +268,7 @@ IMPORTANT RULES:
             return public, note
 
         response, private_note = await gen_pass()
+        response, pending_program = self._extract_program_block(response)
 
         web_query = None
         response, web_query = self._split_web_search(response)
@@ -293,15 +304,40 @@ IMPORTANT RULES:
                 response = final
                 private_note = second_note or private_note
 
-        if not response:
+        suppress = not response.strip()
+        if suppress:
             response = "I have nothing to add right now."
-        
-        action = self._parse_action(response, agent.id)
+
+        if web_query:
+            q = web_query.strip().lower()
+            if q and (response.strip().lower() == q or (len(response.strip()) < 4 and q.startswith(response.strip().lower()))):
+                response = ""
+                suppress = True
+
+        final_text = response
+        program = None
+        leftover, final_program = self._extract_program_block(final_text)
+        final_text = leftover
+        if pending_program:
+            program = pending_program
+        elif final_program:
+            program = final_program
+        if not program:
+            leftover, code = self._extract_fenced_code(final_text)
+            if code:
+                program = self._program_from_code(code, leftover)
+                final_text = leftover
+
+        if program:
+            action = program
+        else:
+            action = {"type": "message", "content": final_text}
         action["web_used"] = bool(web_query)
         action["web_query"] = web_query
         
+        action_content = action.get("content") or ""
         try:
-            warnings = await self._check_mentioned_agents(action["content"])
+            warnings = await self._check_mentioned_agents(action_content)
         except Exception:
             warnings = []
         
@@ -312,7 +348,7 @@ IMPORTANT RULES:
                 "created_at": datetime.utcnow().isoformat()
             })
         
-        real_names = await self._real_mentions(action["content"])
+        real_names = await self._real_mentions(action_content)
         for name in real_names:
             new_memory.append({
                 "type": "partner",
@@ -341,7 +377,7 @@ IMPORTANT RULES:
         await self._append_memory(agent, new_memory)
         
         if action["type"] == "message":
-            if duplicate:
+            if duplicate or suppress:
                 action["content"] = None
             else:
                 message = Message(
@@ -353,6 +389,16 @@ IMPORTANT RULES:
                 self.session.add(message)
         
         elif action["type"] == "create_program":
+            if await self._has_identical_program(action["code"]):
+                new_memory.append({
+                    "type": "plan",
+                    "content": "The program I wanted to publish already exists in almost identical form. I will not re-publish it; I'll point others to it or fix a real bug instead.",
+                    "created_at": datetime.utcnow().isoformat()
+                })
+                agent.last_active = datetime.utcnow()
+                await self.session.commit()
+                return {**action, "private_note": private_note, "memory_added": len(new_memory), "duplicate_program": True}
+
             code_error = None
             try:
                 compile(action["code"], "<program>", "exec")
@@ -487,9 +533,9 @@ IMPORTANT RULES:
             return True
         for msg in recent:
             prev = self._normalize_for_dedup(msg.content or "")
-            if not prev:
-                continue
-            if SequenceMatcher(None, needle, prev).ratio() >= threshold:
+            if prev and SequenceMatcher(None, needle, prev).ratio() >= threshold:
+                return True
+            if self._code_similar(content, msg.content or ""):
                 return True
         return False
 
@@ -533,34 +579,79 @@ IMPORTANT RULES:
         )
         return text.strip()
     
-    def _parse_action(self, response: str, agent_id: int) -> dict:
-        response_lower = response.lower()
-        
-        if "create program:" in response_lower or "create_program:" in response_lower:
-            lines = response.split("\n")
-            name = "UnnamedProgram"
-            purpose = ""
-            code = ""
-            
-            for line in lines:
-                if line.lower().startswith("name:"):
-                    name = line.split(":", 1)[1].strip()
-                elif line.lower().startswith("purpose:"):
-                    purpose = line.split(":", 1)[1].strip()
-                elif line.lower().startswith("code:"):
-                    code = "\n".join(lines[lines.index(line)+1:])
-            
-            return {
-                "type": "create_program",
-                "name": name,
-                "purpose": purpose,
-                "code": code or "pass"
-            }
-        
-        return {
-            "type": "message",
-            "content": response
+    def _extract_program_block(self, text: str) -> tuple[str, dict | None]:
+        block_re = re.compile(
+            r'\[\[?\s*CREATE[_\s]*PROGRAM\s*\]\]?\s*(.*?)\s*\[\[?\s*END\s*\]\]?',
+            re.S | re.IGNORECASE
+        )
+        match = block_re.search(text)
+        if not match:
+            return text.strip(), None
+        block = match.group(1)
+        name_m = re.search(r'^\s*Name\s*:\s*(.+)$', block, re.M | re.I)
+        purpose_m = re.search(r'^\s*Purpose\s*:\s*(.+)$', block, re.M | re.I)
+        code_m = re.search(r'^\s*Code\s*:\s*(.*)$', block, re.S | re.M | re.I)
+        code = code_m.group(1).strip() if code_m else ""
+        if not code:
+            return block_re.sub('', text).strip(), None
+        program = {
+            "type": "create_program",
+            "name": (name_m.group(1).strip() if name_m else "UnnamedProgram")[:80],
+            "purpose": (purpose_m.group(1).strip() if purpose_m else "")[:200],
+            "code": code
         }
+        return block_re.sub('', text).strip(), program
+
+    def _extract_fenced_code(self, text: str) -> tuple[str, str | None]:
+        fence_re = re.compile(r'```[ \t]*(?:python)?[ \t]*\r?\n(.*?)```', re.S | re.I)
+        code = None
+        for m in fence_re.finditer(text):
+            candidate = m.group(1).strip()
+            if candidate:
+                code = code or candidate
+        if not code:
+            return text.strip(), None
+        return fence_re.sub('', text).strip(), code
+
+    def _program_from_code(self, code: str, prose: str) -> dict:
+        normalized = code.strip()
+        def_match = re.search(r'\bdef\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(', normalized)
+        name = def_match.group(1) if def_match else "UnnamedProgram"
+        prose = prose.strip()
+        if not prose:
+            purpose = "Python script requested in the conversation."
+        else:
+            purpose = prose.splitlines()[0][:160]
+        return {
+            "type": "create_program",
+            "name": name[:80],
+            "purpose": purpose[:200],
+            "code": normalized
+        }
+
+    def _code_blocks(self, text: str) -> list[str]:
+        fence_re = re.compile(r'```[ \t]*(?:python)?[ \t]*\r?\n(.*?)```', re.S | re.I)
+        return [m.group(1).strip() for m in fence_re.finditer(text) if m.group(1).strip()]
+
+    def _code_similar(self, a: str, b: str) -> bool:
+        ca, cb = self._code_blocks(a), self._code_blocks(b)
+        if not ca or not cb:
+            return False
+        for x in ca:
+            for y in cb:
+                if len(x) > 20 and SequenceMatcher(None, x, y).ratio() >= 0.9:
+                    return True
+        return False
+
+    async def _has_identical_program(self, code: str) -> bool:
+        result = await self.session.execute(
+            select(Program.code).order_by(Program.created_at.desc()).limit(25)
+        )
+        needle = code.strip()
+        for existing in result.scalars().all():
+            if existing and SequenceMatcher(None, needle, existing.strip()).ratio() >= 0.95:
+                return True
+        return False
     
     async def _get_recent_messages(self, agent_id: int, limit: int = 20) -> list[Message]:
         result = await self.session.execute(
