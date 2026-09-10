@@ -226,11 +226,27 @@ IMPORTANT RULES:
         lines = [
             "Your private memory (background, only for you):"
         ]
-        for entry in list(memory)[-10:]:
+        for entry in list(memory)[-8:]:
             entry_type = entry.get("type", "note") if isinstance(entry, dict) else "note"
             content = entry.get("content", entry) if isinstance(entry, dict) else entry
-            lines.append(f"* {entry_type}: {content}")
+            snippet = self._sanitize_memory_text(content)
+            if not snippet:
+                continue
+            lines.append(f"* {entry_type}: {snippet[:180]}")
         return "\n".join(lines)
+
+    def _sanitize_memory_text(self, value) -> str:
+        text = str(value or "")
+        text = re.sub(r'```.*?```', '[code]', text, flags=re.S)
+        text = re.sub(
+            r'\[\[?\s*CREATE[_\s]*PROGRAM\s*\]\]?\s*.*?(?:\[\[?\s*END\s*\]\]?|\Z)',
+            '',
+            text,
+            flags=re.S | re.IGNORECASE
+        )
+        text = re.sub(r'\[(WEB SEARCH|PRIVATE MEMORY|PRIVATE NOTE)[^\]]*\]', '', text, flags=re.I)
+        text = re.sub(r'\s+', ' ', text).strip()
+        return text
 
     def _needs_auto_search(self, draft: str, last_message: str | None) -> str | None:
         if not last_message:
@@ -255,13 +271,14 @@ IMPORTANT RULES:
         recent_messages = await self._get_recent_messages(agent.id)
         new_memory = []
 
-        async def gen_pass(extra_sys: str | None = None) -> tuple[str, str | None]:
+        async def gen_pass(extra_sys: str | None = None, max_tokens: int | None = None) -> tuple[str, str | None]:
             context = await self.build_context(agent, recent_messages)
             if extra_sys:
                 context.append({"role": "system", "content": extra_sys})
             raw = await llm_service.generate_async(
                 system_prompt=context[0]["content"],
-                messages=context[1:]
+                messages=context[1:],
+                max_tokens=max_tokens
             )
             public, note = self._split_private(raw)
             public = self._clean_prefixes(public)
@@ -314,23 +331,50 @@ IMPORTANT RULES:
                 response = ""
                 suppress = True
 
-        final_text = response
-        program = None
-        leftover, final_program = self._extract_program_block(final_text)
-        final_text = leftover
-        if pending_program:
+        final_text, program = self._extract_program_from_text(response)
+        if program is None and pending_program:
             program = pending_program
-        elif final_program:
-            program = final_program
-        if not program:
-            leftover, code = self._extract_fenced_code(final_text)
-            if code:
-                program = self._program_from_code(code, leftover)
-                final_text = leftover
+            final_text = ""
+
+        if program:
+            for _attempt in range(2):
+                problem = self._code_problem(program["code"])
+                if problem is None:
+                    break
+                retry, second_note = await gen_pass(
+                    (
+                        f"Your previous draft was rejected: {problem}. "
+                        "Publish a COMPLETE, runnable Python program now using the [[CREATE_PROGRAM]] block "
+                        "(Name, Purpose, Code, then end the block with [END]). Do not truncate the code."
+                    ),
+                    max_tokens=1024
+                )
+                private_note = second_note or private_note
+                final_text, program = self._extract_program_from_text(retry)
+                if program is None:
+                    break
+            if program is not None:
+                problem = self._code_problem(program["code"])
+                if problem:
+                    program["_problem"] = problem
+        elif self._has_unclosed_fence(final_text):
+            retry, second_note = await gen_pass(
+                (
+                    "Your previous reply was cut off in the middle of a ```code block. "
+                    "Write the complete reply now, finishing any code fully."
+                ),
+                max_tokens=1024
+            )
+            private_note = second_note or private_note
+            final_text, program = self._extract_program_from_text(retry)
 
         if program:
             action = program
         else:
+            final_text = (final_text or "").strip()
+            if not final_text:
+                suppress = True
+                final_text = "I have nothing to add right now."
             action = {"type": "message", "content": final_text}
         action["web_used"] = bool(web_query)
         action["web_query"] = web_query
@@ -405,15 +449,23 @@ IMPORTANT RULES:
             except SyntaxError as e:
                 code_error = f"{e.msg} (line {e.lineno})" if e.lineno else e.msg
 
+            draft_problem = action.get("_problem")
             if code_error:
+                problem_text = f"syntax error ({code_error})"
+            elif draft_problem:
+                problem_text = draft_problem
+            else:
+                problem_text = None
+
+            if problem_text:
                 new_memory.append({
                     "type": "plan",
-                    "content": f"I tried to publish program '{action['name']}' but it had a syntax error: {code_error}. I must fix it and share a corrected version.",
+                    "content": f"I tried to publish program '{action['name']}' but it had a problem: {problem_text}. I must fix it and share a corrected version.",
                     "created_at": datetime.utcnow().isoformat()
                 })
                 reject_message = Message(
                     sender_id=agent.id,
-                    content=f"I tried to publish program '{action['name']}', but my draft had a syntax error ({code_error}). I'll fix it and share the corrected version right away.",
+                    content=f"I tried to publish program '{action['name']}', but my draft had a problem: {problem_text}. I'll fix it and share the corrected version right away.",
                     message_type="chat",
                     extra_data={"warnings": warnings} if warnings else {}
                 )
@@ -580,27 +632,121 @@ IMPORTANT RULES:
         return text.strip()
     
     def _extract_program_block(self, text: str) -> tuple[str, dict | None]:
-        block_re = re.compile(
+        strict = re.compile(
             r'\[\[?\s*CREATE[_\s]*PROGRAM\s*\]\]?\s*(.*?)\s*\[\[?\s*END\s*\]\]?',
             re.S | re.IGNORECASE
         )
-        match = block_re.search(text)
-        if not match:
-            return text.strip(), None
-        block = match.group(1)
+        match = strict.search(text)
+        if match:
+            program = self._parse_program_fields(match.group(1))
+            return self._strip_trailing_end(strict.sub('', text)).strip(), program
+
+        lines = text.splitlines()
+        code_idx = None
+        for i, line in enumerate(lines):
+            if re.match(r'^\s*Code\s*:', line, re.I):
+                code_idx = i
+                break
+        if code_idx is not None:
+            before = "\n".join(lines[:code_idx])
+            name = self._field_value("Name", before)
+            purpose = self._field_value("Purpose", before)
+            if name is not None or purpose is not None:
+                block_start = 0
+                for i, line in enumerate(lines):
+                    if re.match(r'^\s*(?:Name|Purpose)\s*:', line, re.I):
+                        block_start = i
+                        break
+                if block_start > 0:
+                    head = lines[0].strip()
+                    if name is None and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', head):
+                        name = head
+                        block_start = 0
+                code_lines = []
+                end_idx = None
+                for j in range(code_idx + 1, len(lines)):
+                    if re.match(r'^\s*\[+?\s*END\s*\]+\s*$', lines[j], re.I):
+                        end_idx = j
+                        break
+                    code_lines.append(lines[j])
+                code = "\n".join(code_lines).strip()
+                if code:
+                    program = {
+                        "type": "create_program",
+                        "name": (name or "UnnamedProgram")[:80],
+                        "purpose": (purpose or "")[:200],
+                        "code": code
+                    }
+                    keep_after = end_idx + 1 if end_idx is not None else len(lines)
+                    clean = "\n".join(lines[:block_start] + lines[keep_after:])
+                    return self._strip_trailing_end(clean).strip(), program
+        return self._strip_trailing_end(text).strip(), None
+
+    def _parse_program_fields(self, block: str) -> dict | None:
         name_m = re.search(r'^\s*Name\s*:\s*(.+)$', block, re.M | re.I)
         purpose_m = re.search(r'^\s*Purpose\s*:\s*(.+)$', block, re.M | re.I)
         code_m = re.search(r'^\s*Code\s*:\s*(.*)$', block, re.S | re.M | re.I)
         code = code_m.group(1).strip() if code_m else ""
         if not code:
-            return block_re.sub('', text).strip(), None
-        program = {
+            return None
+        return {
             "type": "create_program",
             "name": (name_m.group(1).strip() if name_m else "UnnamedProgram")[:80],
             "purpose": (purpose_m.group(1).strip() if purpose_m else "")[:200],
             "code": code
         }
-        return block_re.sub('', text).strip(), program
+
+    def _field_value(self, field: str, block: str) -> str | None:
+        m = re.search(rf'^\s*{re.escape(field)}\s*:\s*(.*)$', block, re.M | re.I)
+        value = m.group(1).strip() if m else None
+        return value or None
+
+    def _strip_trailing_end(self, text: str) -> str:
+        return re.sub(r'\s*\[+?\s*END\s*\]+\s*$', '', text, flags=re.I)
+
+    def _extract_program_from_text(self, text: str) -> tuple[str, dict | None]:
+        leftover, program = self._extract_program_block(text)
+        if not program:
+            leftover, code = self._extract_fenced_code(leftover)
+            if code:
+                program = self._program_from_code(code, leftover)
+        return leftover, program
+
+    def _code_problem(self, code: str) -> str | None:
+        code = (code or "").strip()
+        if not code:
+            return "empty code"
+        if len(code) < 60:
+            return "incomplete stub"
+        if self._is_unbalanced(code):
+            return "unbalanced brackets"
+        if re.search(r'[\(\[{,:=\+\-\*\/%|&<>]\s*$', code):
+            return "truncated"
+        if self._is_recursive_stub(code):
+            return "recursive stub"
+        return None
+
+    def _is_unbalanced(self, code: str) -> bool:
+        stripped = re.sub(r'#.*', '', code)
+        stripped = re.sub(r'"(?:[^"\\]|\\.)*"', '""', stripped)
+        stripped = re.sub(r"'(?:[^'\\]|\\.)*'", "''", stripped)
+        for open_ch, close_ch in (('(', ')'), ('[', ']'), ('{', '}')):
+            if stripped.count(open_ch) != stripped.count(close_ch):
+                return True
+        return False
+
+    def _is_recursive_stub(self, code: str) -> bool:
+        def_m = re.search(r'^\s*def\s+([A-Za-z_]\w*)\s*\(', code, re.M)
+        if not def_m:
+            return False
+        fname = def_m.group(1)
+        if not re.search(rf'^\s*{re.escape(fname)}\s*\(', code, re.M):
+            return False
+        body_lines = [l for l in code.splitlines() if l.strip() and not l.strip().startswith('#')]
+        return len(body_lines) <= 5
+
+    def _has_unclosed_fence(self, text: str) -> bool:
+        return text.count('```') % 2 == 1
 
     def _extract_fenced_code(self, text: str) -> tuple[str, str | None]:
         fence_re = re.compile(r'```[ \t]*(?:python)?[ \t]*\r?\n(.*?)```', re.S | re.I)
