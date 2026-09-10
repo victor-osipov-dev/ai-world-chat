@@ -267,6 +267,23 @@
             cursor: pointer;
             margin-top: 8px;
         }
+        .model-select {
+            margin-bottom: 16px;
+        }
+        .model-select select {
+            width: 100%;
+            background: #1a1a2e;
+            border: 1px solid #2a2a3e;
+            padding: 8px;
+            border-radius: 4px;
+            color: #e0e0e0;
+            font-size: 11px;
+        }
+        #model-status {
+            font-size: 10px;
+            color: #888;
+            margin-top: 4px;
+        }
         #agent-detail {
             display: none;
         }
@@ -310,6 +327,11 @@
         <div class="panel info-panel">
             <div id="world-info">
                 <div class="panel-title">World Statistics</div>
+                <div class="model-select">
+                    <div class="info-label">Model</div>
+                    <select id="model-select" onchange="selectModel()"></select>
+                    <div id="model-status"></div>
+                </div>
                 <div class="stat-card">
                     <div class="stat-value" id="stat-agents">0</div>
                     <div class="stat-label">Agents</div>
@@ -534,6 +556,42 @@
             document.getElementById('stat-ticks').textContent = stats.total_ticks || 0;
         }
 
+        async function loadModels() {
+            try {
+                const res = await fetch('/api/models');
+                const data = await res.json();
+                const sel = document.getElementById('model-select');
+                sel.innerHTML = data.models.map(m =>
+                    `<option value="${m.name}" ${m.name === data.current ? 'selected' : ''}>${m.name} (${m.size_mb} MB)</option>`
+                ).join('');
+                document.getElementById('model-status').textContent = 'Active: ' + data.current;
+            } catch (e) {
+                document.getElementById('model-status').textContent = 'Failed to load models';
+            }
+        }
+
+        async function selectModel() {
+            const sel = document.getElementById('model-select');
+            const status = document.getElementById('model-status');
+            if (!sel.value) return;
+            status.textContent = 'Loading model… this can take a minute';
+            sel.disabled = true;
+            try {
+                const res = await fetchNoTimeout('/api/models/select', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({model: sel.value})
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'failed');
+                status.textContent = 'Active: ' + data.current;
+            } catch (e) {
+                status.textContent = 'Failed to load model';
+                console.error('model select failed:', e);
+            }
+            sel.disabled = false;
+        }
+
         document.getElementById('message-input').addEventListener('keypress', (e) => {
             if (e.key === 'Enter') sendMessage();
         });
@@ -541,6 +599,7 @@
         loadAgents();
         loadMessages();
         loadStats();
+        loadModels();
         
         setInterval(() => {
             loadMessages();

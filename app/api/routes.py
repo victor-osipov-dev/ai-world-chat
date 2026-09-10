@@ -5,6 +5,7 @@ from app.services.agent_service import AgentService
 from app.services.chat_service import ChatService
 from app.services.program_service import ProgramService
 from app.services.agreement_service import AgreementService
+from app.services.llm_service import llm_service
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api", tags=["api"])
@@ -39,6 +40,27 @@ class CreateAgreementRequest(BaseModel):
 class JoinAgreementRequest(BaseModel):
     agent_id: int
     accepted: bool = True
+
+
+class SelectModelRequest(BaseModel):
+    model: str
+
+
+@router.get("/models")
+async def list_models():
+    return {
+        "models": llm_service.available_models(),
+        "current": llm_service.current_model_name()
+    }
+
+
+@router.post("/models/select")
+async def select_model(req: SelectModelRequest):
+    try:
+        await llm_service.reload_model(req.model)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "current": llm_service.current_model_name()}
 
 
 @router.get("/agents")

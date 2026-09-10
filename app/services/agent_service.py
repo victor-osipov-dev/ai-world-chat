@@ -180,11 +180,12 @@ IMPORTANT RULES:
 """
         messages.append({"role": "system", "content": system_prompt})
         
-        for msg in recent_messages[-20:]:
+        for msg in recent_messages[-10:]:
             role = "assistant" if msg.sender_id == agent.id else "user"
             sender_name = msg.sender.name if msg.sender else f"User {msg.sender_id}"
-            content = f"[{sender_name}]: {msg.content}"
-            messages.append({"role": role, "content": content})
+            content = (msg.content or "")[:500]
+            line = f"[{sender_name}]: {content}"
+            messages.append({"role": role, "content": line})
         
         if corrections:
             corr_text = " ".join(

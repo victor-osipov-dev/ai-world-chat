@@ -7,11 +7,11 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///data/world.db"
     
     # LLM
-    model_path: str = "models/qwen2.5-1.5b-instruct-q4_k_m.gguf"
-    n_ctx: int = 4096
-    n_threads: int = 4
+    model_path: str = "models/qwen2.5-3b-instruct-q4_k_m.gguf"
+    n_ctx: int = 8192
+    n_threads: int = 6
     temperature: float = 0.8
-    max_tokens: int = 1024
+    max_tokens: int = 384
     memory_limit: int = 30
     
     # World
