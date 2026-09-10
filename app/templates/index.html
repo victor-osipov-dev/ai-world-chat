@@ -84,17 +84,26 @@
             flex: 1;
             overflow-y: auto;
             padding: 16px;
+            position: relative;
+        }
+        #chat-spacer {
+            width: 100%;
         }
         .message {
-            margin: 12px 0;
+            margin: 0;
             padding: 10px 14px;
             background: #12121f;
             border-radius: 8px;
-            max-width: 80%;
+            width: 80%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            will-change: transform;
         }
         .message.own {
+            left: auto;
+            right: 0;
             background: #1a2a4a;
-            margin-left: auto;
         }
         .message-header {
             display: flex;
@@ -313,7 +322,7 @@
         
         <div class="panel chat-area">
             <div class="chat-header" id="chat-header">Global Chat</div>
-            <div class="chat-messages" id="chat-messages"></div>
+            <div class="chat-messages" id="chat-messages"><div id="chat-spacer"></div></div>
             <div class="chat-input">
                 <input type="text" id="message-input" placeholder="Type a message...">
                 <button onclick="sendMessage()">Send</button>
@@ -389,6 +398,16 @@
         let messages = [];
         let schedulerRunning = false;
 
+        const chatContainer = document.getElementById('chat-messages');
+        const chatSpacer = document.getElementById('chat-spacer');
+        const measured = new Map();
+        const nodeById = new Map();
+        let offsets = [0];
+        let stickToBottom = true;
+        const OVERSCAN = 4;
+        const GAP = 12;
+        const DEFAULT_H = 72;
+
         async function loadAgents() {
             const res = await fetch('/api/agents');
             agents = await res.json();
@@ -415,6 +434,7 @@
             selectedAgent = await res.json();
             renderAgents();
             showAgentDetail();
+            updateOwnClasses();
         }
 
         function showAgentDetail() {
@@ -452,27 +472,125 @@
             document.getElementById('agent-detail').classList.remove('active');
         }
 
-        async function loadMessages() {
-            const res = await fetch('/api/messages?limit=50');
-            messages = await res.json();
-            renderMessages();
-            document.getElementById('stat-messages').textContent = messages.length;
+        function computeOffsets() {
+            offsets = [0];
+            for (let i = 0; i < messages.length; i++) {
+                offsets.push(offsets[i] + (measured.get(messages[i].id) || DEFAULT_H) + GAP);
+            }
         }
 
-        function renderMessages() {
-            const container = document.getElementById('chat-messages');
-            container.innerHTML = messages.map(m => `
-                <div class="message ${m.sender_id === selectedAgent?.id ? 'own' : ''}">
-                    <div class="message-header">
-                        <span class="message-sender">${m.sender_name}</span>
-                        <span class="message-time">${new Date(m.created_at).toLocaleTimeString()}</span>
-                    </div>
-                    <div class="message-content">${m.content}</div>
-                    ${m.message_type !== 'chat' ? `<div class="message-type">[${m.message_type}]</div>` : ''}
-                    ${m.extra_data && m.extra_data.warnings && m.extra_data.warnings.length ? `<div class="message-warning">⚠ ${m.extra_data.warnings.join('; ')}</div>` : ''}
+        function indexAt(y) {
+            let lo = 0, hi = offsets.length - 1;
+            while (lo < hi) {
+                const mid = (lo + hi + 1) >> 1;
+                if (offsets[mid] <= y) lo = mid; else hi = mid - 1;
+            }
+            return Math.min(lo, messages.length - 1);
+        }
+
+        function makeNode(m) {
+            const div = document.createElement('div');
+            div.className = 'message ' + (m.sender_id === selectedAgent?.id ? 'own' : '');
+            div.setAttribute('data-id', m.id);
+            const own = m.sender_id === selectedAgent?.id;
+            div.innerHTML =
+                `<div class="message-header">
+                    <span class="message-sender">${m.sender_name}</span>
+                    <span class="message-time">${new Date(m.created_at).toLocaleTimeString()}</span>
                 </div>
-            `).join('');
-            container.scrollTop = container.scrollHeight;
+                <div class="message-content"></div>
+                ${m.message_type !== 'chat' ? `<div class="message-type">[${m.message_type}]</div>` : ''}
+                ${m.extra_data && m.extra_data.warnings && m.extra_data.warnings.length ? `<div class="message-warning">⚠ ${m.extra_data.warnings.join('; ')}</div>` : ''}`;
+            div.querySelector('.message-content').textContent = m.content;
+            return div;
+        }
+
+        function setPos(el, i) {
+            el.style.transform = `translateY(${offsets[i]}px)`;
+        }
+
+        function renderWindow() {
+            if (!messages.length) {
+                chatSpacer.style.height = '0px';
+                for (const el of nodeById.values()) el.remove();
+                nodeById.clear();
+                return;
+            }
+            computeOffsets();
+            chatSpacer.style.height = (offsets[offsets.length - 1]) + 'px';
+
+            const start = Math.max(0, indexAt(chatContainer.scrollTop) - OVERSCAN);
+            const end = Math.min(messages.length - 1, indexAt(chatContainer.scrollTop + chatContainer.clientHeight) + OVERSCAN);
+
+            const wanted = new Set();
+            for (let i = start; i <= end; i++) wanted.add(messages[i].id);
+
+            for (const [id, el] of nodeById) {
+                if (!wanted.has(id)) {
+                    el.remove();
+                    nodeById.delete(id);
+                }
+            }
+            for (const id of wanted) {
+                if (!nodeById.has(id)) {
+                    nodeById.set(id, makeNode(messages.find(m => m.id === id)));
+                    chatSpacer.appendChild(nodeById.get(id));
+                }
+            }
+
+            let dirty = false;
+            for (let i = start; i <= end; i++) {
+                const m = messages[i];
+                const el = nodeById.get(m.id);
+                if (!el) continue;
+                setPos(el, i);
+                const h = el.offsetHeight;
+                if (!measured.has(m.id) || Math.abs(measured.get(m.id) - h) > 2) {
+                    measured.set(m.id, h);
+                    dirty = true;
+                }
+            }
+            if (dirty) {
+                computeOffsets();
+                chatSpacer.style.height = (offsets[offsets.length - 1]) + 'px';
+                for (let i = start; i <= end; i++) {
+                    const el = nodeById.get(messages[i].id);
+                    if (el) setPos(el, i);
+                }
+            }
+        }
+
+        function updateOwnClasses() {
+            for (const [id, el] of nodeById) {
+                const m = messages.find(x => x.id === id);
+                if (m) el.classList.toggle('own', m.sender_id === selectedAgent?.id);
+            }
+        }
+
+        function pinToBottom() {
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+            stickToBottom = true;
+        }
+
+        async function loadMessages() {
+            const res = await fetch('/api/messages?limit=500');
+            const list = await res.json();
+            document.getElementById('stat-messages').textContent = list.length;
+
+            const changed = list.length !== messages.length || (list.length && messages.length && list[list.length - 1]?.id !== messages[messages.length - 1]?.id) || (list.length === 0 && messages.length !== 0);
+            const wasAtBottom = stickToBottom ||
+                (chatContainer.scrollTop + chatContainer.clientHeight >= chatContainer.scrollHeight - 30);
+
+            if (list.length < messages.length) {
+                nodeById.clear();
+                measured.clear();
+            }
+            messages = list;
+
+            if (!changed) return;
+
+            renderWindow();
+            if (wasAtBottom) pinToBottom();
         }
 
         async function sendMessage() {
@@ -530,30 +648,43 @@
             await loadStats();
         }
 
-        async function toggleScheduler() {
+        async function syncSchedulerButton() {
             const btn = document.getElementById('scheduler-btn');
+            if (btn.disabled) return;
+            const res = await fetch('/api/scheduler/stats');
+            const stats = await res.json();
+            schedulerRunning = !!stats.running;
+            document.getElementById('stat-ticks').textContent = stats.total_ticks || 0;
             if (schedulerRunning) {
-                await fetch('/api/scheduler/stop', {method: 'POST'});
-                btn.textContent = 'Start Scheduler';
-                btn.classList.remove('active');
-            } else {
-                btn.disabled = true;
-                btn.textContent = 'Thinking…';
-                try {
-                    await fetchNoTimeout('/api/scheduler/start', {method: 'POST'});
-                } finally {
-                    btn.disabled = false;
-                }
                 btn.textContent = 'Stop Scheduler';
                 btn.classList.add('active');
+            } else {
+                btn.textContent = 'Start Scheduler';
+                btn.classList.remove('active');
             }
-            schedulerRunning = !schedulerRunning;
+        }
+
+        async function toggleScheduler() {
+            const btn = document.getElementById('scheduler-btn');
+            btn.disabled = true;
+            btn.textContent = 'Thinking…';
+            try {
+                await fetchNoTimeout(schedulerRunning ? '/api/scheduler/stop' : '/api/scheduler/start', {method: 'POST'});
+            } finally {
+                btn.disabled = false;
+            }
+            await syncSchedulerButton();
         }
 
         async function loadStats() {
-            const res = await fetch('/api/scheduler/stats');
-            const stats = await res.json();
-            document.getElementById('stat-ticks').textContent = stats.total_ticks || 0;
+            const btn = document.getElementById('scheduler-btn');
+            if (btn && !btn.disabled) {
+                await syncSchedulerButton();
+            } else {
+                const res = await fetch('/api/scheduler/stats');
+                const stats = await res.json();
+                document.getElementById('stat-ticks').textContent = stats.total_ticks || 0;
+            }
         }
 
         async function loadModels() {
@@ -594,6 +725,16 @@
 
         document.getElementById('message-input').addEventListener('keypress', (e) => {
             if (e.key === 'Enter') sendMessage();
+        });
+
+        let scrollRaf = null;
+        chatContainer.addEventListener('scroll', () => {
+            stickToBottom = (chatContainer.scrollTop + chatContainer.clientHeight) >= chatContainer.scrollHeight - 30;
+            if (scrollRaf) return;
+            scrollRaf = requestAnimationFrame(() => {
+                scrollRaf = null;
+                renderWindow();
+            });
         });
 
         loadAgents();

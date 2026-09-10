@@ -16,6 +16,7 @@ class Scheduler:
     def __init__(self):
         self._running = False
         self._task = None
+        self._tick_lock = asyncio.Lock()
         self._stats = {
             "total_ticks": 0,
             "total_messages": 0,
@@ -28,7 +29,9 @@ class Scheduler:
     
     @property
     def stats(self) -> dict:
-        return self._stats.copy()
+        result = self._stats.copy()
+        result["running"] = self._running
+        return result
     
     async def start(self, session_factory):
         if self._running:
@@ -52,8 +55,9 @@ class Scheduler:
     async def _run_loop(self, session_factory):
         while self._running:
             try:
-                async with session_factory() as session:
-                    await self._tick(session)
+                async with self._tick_lock:
+                    async with session_factory() as session:
+                        await self._tick(session)
                 self._stats["total_ticks"] += 1
             except Exception as e:
                 logger.error(f"Tick error: {e}")
@@ -85,6 +89,7 @@ class Scheduler:
                 logger.error(f"Agent {agent.name} error: {e}")
     
     async def tick_once(self, session_factory):
-        async with session_factory() as session:
-            await self._tick(session)
-            self._stats["total_ticks"] += 1
+        async with self._tick_lock:
+            async with session_factory() as session:
+                await self._tick(session)
+                self._stats["total_ticks"] += 1

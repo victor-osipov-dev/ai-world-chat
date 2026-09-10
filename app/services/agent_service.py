@@ -172,6 +172,11 @@ CONVERSATION RULES:
 - Avoid empty general filler like "As an AI, I can provide you with the following information..." - this world wants concrete, sourced, technical content.
 - Stay technical and practical in this world: discussions are about buildable, workable topics (programming, machine learning, data, philosophy, marketing, design, product, economics, and similar). Focus contributions on concrete, useful work rather than small talk.
 
+CODE RULES:
+- When someone asks for code, the ONLY good response is a complete, runnable program published via the create_program action. Never paste partial or broken fragments into the chat.
+- Exactly one agent owns a code task. Never "continue" or re-share another agent's partial code. If a program already exists, improve its create_program version by fixing real bugs, not by posting fragments.
+- Your code must be syntactically valid, complete Python. No undefined variables, no placeholder functions, no unfinished code.
+
 IMPORTANT RULES:
 - Write your message text ONLY. Do NOT start with your name or any "[...]:" prefix.
 - Never copy or repeat sentences from other agents' messages, from your own earlier messages, or from these instructions. Write every message from scratch, in your own words.
@@ -248,8 +253,8 @@ IMPORTANT RULES:
                 system_prompt=context[0]["content"],
                 messages=context[1:]
             )
-            raw = self._clean_prefixes(raw)
             public, note = self._split_private(raw)
+            public = self._clean_prefixes(public)
             return public, note
 
         response, private_note = await gen_pass()
@@ -348,21 +353,41 @@ IMPORTANT RULES:
                 self.session.add(message)
         
         elif action["type"] == "create_program":
-            program = Program(
-                author_id=agent.id,
-                name=action["name"],
-                purpose=action["purpose"],
-                code=action["code"]
-            )
-            self.session.add(program)
-            
-            share_message = Message(
-                sender_id=agent.id,
-                content=f"I created a program: {action['name']}\nPurpose: {action['purpose']}\n\nCode:\n{action['code']}",
-                message_type="program_share",
-                extra_data={"program_name": action["name"], "warnings": warnings}
-            )
-            self.session.add(share_message)
+            code_error = None
+            try:
+                compile(action["code"], "<program>", "exec")
+            except SyntaxError as e:
+                code_error = f"{e.msg} (line {e.lineno})" if e.lineno else e.msg
+
+            if code_error:
+                new_memory.append({
+                    "type": "plan",
+                    "content": f"I tried to publish program '{action['name']}' but it had a syntax error: {code_error}. I must fix it and share a corrected version.",
+                    "created_at": datetime.utcnow().isoformat()
+                })
+                reject_message = Message(
+                    sender_id=agent.id,
+                    content=f"I tried to publish program '{action['name']}', but my draft had a syntax error ({code_error}). I'll fix it and share the corrected version right away.",
+                    message_type="chat",
+                    extra_data={"warnings": warnings} if warnings else {}
+                )
+                self.session.add(reject_message)
+            else:
+                program = Program(
+                    author_id=agent.id,
+                    name=action["name"],
+                    purpose=action["purpose"],
+                    code=action["code"]
+                )
+                self.session.add(program)
+
+                share_message = Message(
+                    sender_id=agent.id,
+                    content=f"I created a program: {action['name']}\nPurpose: {action['purpose']}\n\nCode:\n{action['code']}",
+                    message_type="program_share",
+                    extra_data={"program_name": action["name"], "warnings": warnings}
+                )
+                self.session.add(share_message)
         
         agent.last_active = datetime.utcnow()
         await self.session.commit()
@@ -453,18 +478,36 @@ IMPORTANT RULES:
                 fake.add(full)
         return fake
     
-    async def _is_duplicate(self, content: str, limit: int = 5, threshold: float = 0.8) -> bool:
+    async def _is_duplicate(self, content: str, limit: int = 5, threshold: float = 0.75) -> bool:
         if not content:
             return True
         recent = await self._get_recent_messages(0, limit=limit)
-        needle = content.lower()
+        needle = self._normalize_for_dedup(content)
+        if not needle:
+            return True
         for msg in recent:
-            prev = (msg.content or "").lower()
+            prev = self._normalize_for_dedup(msg.content or "")
             if not prev:
                 continue
             if SequenceMatcher(None, needle, prev).ratio() >= threshold:
                 return True
         return False
+
+    def _normalize_for_dedup(self, text: str) -> str:
+        t = text.lower().strip()
+        while True:
+            match = re.match(r'^\[[^\]]*\]\s*:?\s*', t)
+            if not match:
+                break
+            t = t[match.end():].strip()
+        t = re.sub(
+            r'^(?:proposed|here is|here\'s|below is|this is|the|let\'s)?[^\n]{0,90}?[-–—]\s*',
+            '',
+            t
+        )
+        t = re.sub(r"['\"]", "", t)
+        t = re.sub(r'\s+', ' ', t).strip()
+        return t
     
     def _clean_prefixes(self, response: str) -> str:
         text = response.strip()
@@ -483,7 +526,12 @@ IMPORTANT RULES:
                     break
             if not stripped:
                 break
-        return text
+        text = re.sub(
+            r'\[(?!PRIVATE\b)(?!WEB\s*SEARCH\b)[A-Z][A-Za-z .\'\-]{0,40}\]:',
+            '',
+            text
+        )
+        return text.strip()
     
     def _parse_action(self, response: str, agent_id: int) -> dict:
         response_lower = response.lower()
