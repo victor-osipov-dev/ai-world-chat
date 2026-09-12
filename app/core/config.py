@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     n_ctx: int = 8192
     n_threads: int = 6
     temperature: float = 0.8
-    max_tokens: int = 512
+    max_tokens: int = 768
     memory_limit: int = 30
     
     # World

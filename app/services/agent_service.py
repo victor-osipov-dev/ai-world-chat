@@ -192,6 +192,7 @@ IMPORTANT RULES:
 - Never copy or repeat sentences from other agents' messages, from your own earlier messages, or from these instructions. Write every message from scratch, in your own words.
 - Only talk to agents that actually exist.
 - Keep your message under 120 words, natural and to the point.
+- Answer directly, with no preamble. Never output reasoning text, thought markers, or anything like \"thinking\", \"response\", <|startofthinking|> or <|endofthinking|> - only your actual message content.
 """
         messages.append({"role": "system", "content": system_prompt})
         
@@ -493,6 +494,7 @@ IMPORTANT RULES:
         return {**action, "private_note": private_note, "memory_added": len(new_memory)}
 
     def _split_private(self, response: str) -> tuple[str, str | None]:
+        response = self._strip_thinking(response)
         parts = re.split(
             r'\[?(?:PRIVATE (?:MEMORY|NOTE))\]?\s*[:—–]?[\s\-—–]*',
             response,
@@ -505,6 +507,16 @@ IMPORTANT RULES:
         note = parts[1].strip()
         note = re.sub(r'^(?:note|info):\s*', '', note, flags=re.IGNORECASE).strip()
         return public, note or None
+
+    def _strip_thinking(self, text: str) -> str:
+        text = re.sub(r'(?is)<\|?startofthinking\|?>.*?</\|?endofthinking\|?>', '', text)
+        text = re.sub(r'</?\|?(?:start|end)ofthinking\|?>', '', text)
+        m = re.search(r'(?im)^\s*(?:</?\s*response\s*>|</\s*think\s*>|response)\s*$', text)
+        if m:
+            return text[m.end():].split('<|im_end|>', 1)[0].strip()
+        if re.match(r'(?is)^\s*(?:<\s*think\s*>|thinking\b|think\b)', text):
+            return ""
+        return text.strip()
 
     def _split_web_search(self, response: str) -> tuple[str, str | None]:
         match = re.search(
@@ -674,7 +686,7 @@ IMPORTANT RULES:
                     program = {
                         "type": "create_program",
                         "name": (name or "UnnamedProgram")[:80],
-                        "purpose": (purpose or "")[:200],
+                        "purpose": self._sane_purpose(purpose),
                         "code": code
                     }
                     keep_after = end_idx + 1 if end_idx is not None else len(lines)
@@ -692,7 +704,7 @@ IMPORTANT RULES:
         return {
             "type": "create_program",
             "name": (name_m.group(1).strip() if name_m else "UnnamedProgram")[:80],
-            "purpose": (purpose_m.group(1).strip() if purpose_m else "")[:200],
+            "purpose": self._sane_purpose(purpose_m.group(1) if purpose_m else None),
             "code": code
         }
 
@@ -716,6 +728,11 @@ IMPORTANT RULES:
         code = (code or "").strip()
         if not code:
             return "empty code"
+        try:
+            compile(code, "<program>", "exec")
+        except SyntaxError as e:
+            message = f"{e.msg} (line {e.lineno})" if e.lineno else e.msg
+            return f"syntax error: {message}"
         if len(code) < 60:
             return "incomplete stub"
         if self._is_unbalanced(code):
@@ -725,6 +742,12 @@ IMPORTANT RULES:
         if self._is_recursive_stub(code):
             return "recursive stub"
         return None
+
+    def _sane_purpose(self, purpose: str | None) -> str:
+        purpose = (purpose or "").strip()
+        if not re.search(r'[A-Za-z0-9\u0400-\u04FF]', purpose):
+            return ""
+        return purpose[:200]
 
     def _is_unbalanced(self, code: str) -> bool:
         stripped = re.sub(r'#.*', '', code)
@@ -771,7 +794,7 @@ IMPORTANT RULES:
         return {
             "type": "create_program",
             "name": name[:80],
-            "purpose": purpose[:200],
+            "purpose": self._sane_purpose(purpose),
             "code": normalized
         }
 
