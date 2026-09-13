@@ -3,7 +3,7 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models.models import Agent, Message
-from app.services.agent_service import AgentService
+from app.services.agent_service import AgentService, set_agent_idle, set_agent_outcome
 from app.services.chat_service import ChatService
 from app.core.config import settings
 from datetime import datetime
@@ -87,6 +87,9 @@ class Scheduler:
                     logger.info(f"Agent {agent.name} performed action: {action.get('type', 'unknown')}")
             except Exception as e:
                 logger.error(f"Agent {agent.name} error: {e}")
+                set_agent_outcome(agent.id, "error")
+            finally:
+                set_agent_idle(agent.id)
     
     async def tick_once(self, session_factory):
         async with self._tick_lock:

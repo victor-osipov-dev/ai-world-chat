@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_session
-from app.services.agent_service import AgentService
+from app.services.agent_service import AgentService, set_agent_idle, set_agent_outcome, agent_activity
 from app.services.chat_service import ChatService
 from app.services.program_service import ProgramService
 from app.services.agreement_service import AgreementService
@@ -46,6 +46,38 @@ class SelectModelRequest(BaseModel):
     model: str
 
 
+class CreateGoalRequest(BaseModel):
+    title: str
+
+
+@router.get("/goals")
+async def list_goals(session: AsyncSession = Depends(get_session)):
+    service = AgentService(session)
+    active, done, dropped = await service.list_goals()
+    return {"active": active, "completed": done, "dropped": dropped}
+
+
+@router.post("/goals")
+async def add_goal(req: CreateGoalRequest, session: AsyncSession = Depends(get_session)):
+    if not (req.title or "").strip():
+        raise HTTPException(400, "Goal title cannot be empty")
+    service = AgentService(session)
+    goal = await service.add_goal(req.title, 0)
+    return {"id": goal.id, "ok": True}
+
+
+@router.post("/goals/{goal_id}/{action}")
+async def goal_action(goal_id: int, action: str, session: AsyncSession = Depends(get_session)):
+    if action not in ("complete", "drop", "reopen"):
+        raise HTTPException(400, "Unknown action")
+    status = {"complete": "done", "drop": "dropped", "reopen": "active"}[action]
+    service = AgentService(session)
+    goal = await service.set_goal_status(goal_id, status)
+    if not goal:
+        raise HTTPException(404, "Goal not found")
+    return {"id": goal.id, "status": goal.status, "ok": True}
+
+
 @router.get("/models")
 async def list_models():
     return {
@@ -73,10 +105,19 @@ async def list_agents(session: AsyncSession = Depends(get_session)):
             "name": a.name,
             "topic": a.topic,
             "is_active": a.is_active,
-            "last_active": a.last_active.isoformat() if a.last_active else None
+            "last_active": a.last_active.isoformat() if a.last_active else None,
+            "status": (agent_activity(a.id) or {}).get("status", "idle"),
+            "stage": (agent_activity(a.id) or {}).get("stage", "idle"),
+            "draft": (agent_activity(a.id) or {}).get("draft") or "",
+            "outcome": (agent_activity(a.id) or {}).get("outcome")
         }
         for a in agents
     ]
+
+
+@router.get("/agents/{agent_id}/status")
+async def get_agent_status(agent_id: int):
+    return agent_activity(agent_id)
 
 
 @router.post("/agents")
@@ -114,6 +155,10 @@ async def get_agent(agent_id: int, session: AsyncSession = Depends(get_session))
         "memory": agent.memory or [],
         "is_active": agent.is_active,
         "last_active": agent.last_active.isoformat() if agent.last_active else None,
+        "status": (agent_activity(agent.id) or {}).get("status", "idle"),
+        "stage": (agent_activity(agent.id) or {}).get("stage", "idle"),
+        "draft": (agent_activity(agent.id) or {}).get("draft") or "",
+        "outcome": (agent_activity(agent.id) or {}).get("outcome"),
         "programs": programs,
         "agreements": agreements,
         "message_count": len(messages),
@@ -130,7 +175,13 @@ async def wake_agent(agent_id: int, session: AsyncSession = Depends(get_session)
     if not agent:
         raise HTTPException(404, "Agent not found")
     
-    action = await service.think_and_respond(agent)
+    try:
+        action = await service.think_and_respond(agent)
+    except Exception as e:
+        set_agent_outcome(agent_id, "error")
+        raise
+    finally:
+        set_agent_idle(agent_id)
     return {"agent": agent.name, "action": action}
 
 

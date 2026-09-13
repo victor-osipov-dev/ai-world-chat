@@ -6,15 +6,24 @@ from contextlib import asynccontextmanager
 from app.core.database import init_db, async_session
 from app.services.llm_service import llm_service
 from app.services.scheduler import Scheduler
+from app.services.agent_service import AgentService
 from app.api.routes import router
 from pathlib import Path
 
 scheduler = Scheduler()
 
 
+async def _seed_goals() -> None:
+    async with async_session() as session:
+        svc = AgentService(session)
+        await svc._ensure_min_goals()
+        await session.commit()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    await _seed_goals()
     llm_service.start_load()
     yield
     await scheduler.stop()

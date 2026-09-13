@@ -69,6 +69,23 @@
         .status-dot.inactive {
             background: #666;
         }
+        .status-dot.thinking {
+            background: #f59e0b;
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.5); opacity: 0.6; }
+        }
+        .agent-think {
+            font-size: 10px;
+            color: #f59e0b;
+            margin-top: 2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 150px;
+        }
         .chat-area {
             display: flex;
             flex-direction: column;
@@ -299,6 +316,54 @@
         #agent-detail.active {
             display: block;
         }
+        .detail-status {
+            background: #151024;
+            border: 1px solid #2a2a3e;
+            border-left: 3px solid #f59e0b;
+            border-radius: 6px;
+            padding: 10px 12px;
+            margin-bottom: 16px;
+        }
+        .detail-status.idle {
+            border-left-color: #4ade80;
+        }
+        .detail-status-title {
+            font-size: 11px;
+            color: #f59e0b;
+            font-weight: 600;
+            margin-bottom: 4px;
+        }
+        .detail-status.idle .detail-status-title {
+            color: #4ade80;
+        }
+        .detail-draft {
+            margin-top: 6px;
+            max-height: 200px;
+            overflow-y: auto;
+            background: #0a0a12;
+            border: 1px solid #1a1a2e;
+            border-radius: 4px;
+            padding: 8px;
+            font-family: Consolas, monospace;
+            font-size: 10px;
+            line-height: 1.4;
+            color: #ccc;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .detail-outcome {
+            font-size: 11px;
+            color: #9ca3af;
+            margin-top: 6px;
+        }
+        .detail-outcome b {
+            color: #e5e7eb;
+            font-weight: 600;
+        }
+        .no-draft {
+            color: #666;
+            margin-top: 4px;
+        }
         .back-btn {
             background: none;
             border: none;
@@ -314,6 +379,71 @@
         }
         #all-programs {
             margin-top: 20px;
+        }
+        #goals-panel {
+            margin-top: 20px;
+        }
+        .goal-add-row {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 8px;
+        }
+        .goal-add-row input {
+            flex: 1;
+            background: #0c0c18;
+            border: 1px solid #1a1a2e;
+            color: #ddd;
+            padding: 6px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+        .goal-add-row button {
+            background: #1a1a2e;
+            border: 1px solid #2a2a44;
+            color: #ddd;
+            padding: 6px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        .goal-card {
+            background: #12121f;
+            border: 1px solid #1a1a2e;
+            border-radius: 6px;
+            padding: 8px 12px;
+            margin-bottom: 6px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .goal-card.done {
+            opacity: 0.6;
+        }
+        .goal-title {
+            flex: 1;
+            font-size: 12px;
+            color: #ddd;
+        }
+        .goal-card.done .goal-title {
+            text-decoration: line-through;
+            color: #888;
+        }
+        .goal-author {
+            font-size: 10px;
+            color: #4a9eff;
+        }
+        .goal-actions button {
+            background: transparent;
+            border: 1px solid #2a2a44;
+            color: #aaa;
+            border-radius: 4px;
+            cursor: pointer;
+            padding: 1px 7px;
+            font-size: 12px;
+        }
+        .goal-actions button:hover {
+            color: #fff;
+            border-color: #4a9eff;
         }
         .program-card {
             background: #12121f;
@@ -432,6 +562,19 @@
                 <div id="programs-list"><div class="empty">No programs.</div></div>
             </div>
             
+            <div id="goals-panel">
+                <div class="panel-title">World Goals <span class="panel-count" id="goal-count"></span></div>
+                <div class="goal-add-row">
+                    <input id="goal-new-input" type="text" placeholder="New goal...">
+                    <button onclick="addGoal()">Add</button>
+                </div>
+                <div id="goals-list"><div class="empty">Loading goals...</div></div>
+                <div id="goals-done-container" style="display:none">
+                    <div class="panel-title" style="margin-top:10px">Completed</div>
+                    <div id="goals-done-list"></div>
+                </div>
+            </div>
+            
             <div id="agent-detail">
                 <button class="back-btn" onclick="showWorldInfo()">← Back to World</button>
                 <div class="panel-title" id="detail-name">Agent</div>
@@ -440,6 +583,8 @@
                     <div class="info-label">Topic</div>
                     <div class="info-value" id="detail-topic">-</div>
                 </div>
+                
+                <div id="detail-status-box" class="detail-status idle"><div class="detail-status-title">Idle</div></div>
                 
                 <div class="info-section">
                     <div class="info-label">Messages</div>
@@ -526,6 +671,72 @@
             `).join('') || '<div class="empty">No programs.</div>';
         }
 
+        let goalsData = null;
+        let lastGoalsKey = '';
+
+        async function loadGoals() {
+            try {
+                const res = await fetch('/api/goals');
+                goalsData = await res.json();
+            } catch {
+                return;
+            }
+            const key = JSON.stringify(goalsData);
+            if (key === lastGoalsKey) return;
+            lastGoalsKey = key;
+            renderGoals();
+        }
+
+        function renderGoals() {
+            if (!goalsData) return;
+            const list = document.getElementById('goals-list');
+            const doneList = document.getElementById('goals-done-list');
+            const doneCont = document.getElementById('goals-done-container');
+            const active = goalsData.active || [];
+            const done = goalsData.completed || [];
+            document.getElementById('goal-count').textContent = '(' + active.length + ' active)';
+            list.innerHTML = active.map(g => `
+                <div class="goal-card">
+                    <span class="goal-title">${escapeHtml(g.title)}</span>
+                    <span class="goal-author">${escapeHtml(g.author)}</span>
+                    <span class="goal-actions">
+                        <button title="Complete" onclick="goalAction(${g.id},'complete')">✓</button>
+                        <button title="Drop" onclick="goalAction(${g.id},'drop')">✗</button>
+                    </span>
+                </div>
+            `).join('') || '<div class="empty">No active goals.</div>';
+            doneCont.style.display = done.length ? '' : 'none';
+            doneList.innerHTML = done.map(g => `
+                <div class="goal-card done">
+                    <span class="goal-title">${escapeHtml(g.title)}</span>
+                    <span class="goal-author">${escapeHtml(g.author)}</span>
+                    <span class="goal-actions">
+                        <button title="Reopen" onclick="goalAction(${g.id},'reopen')">↺</button>
+                    </span>
+                </div>
+            `).join('') || '';
+        }
+
+        async function addGoal() {
+            const input = document.getElementById('goal-new-input');
+            const title = input.value.trim();
+            if (!title) return;
+            await fetch('/api/goals', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title})
+            });
+            input.value = '';
+            lastGoalsKey = '';
+            loadGoals();
+        }
+
+        async function goalAction(id, action) {
+            await fetch(`/api/goals/${id}/${action}`, {method: 'POST'});
+            lastGoalsKey = '';
+            loadGoals();
+        }
+
         async function loadAgents() {
             const res = await fetch('/api/agents');
             agents = await res.json();
@@ -535,16 +746,20 @@
 
         function renderAgents() {
             const list = document.getElementById('agents-list');
-            list.innerHTML = agents.map(a => `
+            list.innerHTML = agents.map(a => {
+                const thinking = a.status === 'thinking';
+                return `
                 <div class="agent-item ${selectedAgent?.id === a.id ? 'selected' : ''}" 
                      onclick="selectAgent(${a.id})">
                     <div>
                         <div class="agent-name">${a.name}</div>
                         <div class="agent-topic">${a.topic}</div>
+                        ${thinking ? `<div class="agent-think">⏳ ${escapeHtml(a.stage || 'thinking')}</div>` : ''}
                     </div>
-                    <div class="status-dot ${a.is_active ? '' : 'inactive'}"></div>
+                    <div class="status-dot ${thinking ? 'thinking' : (a.is_active ? '' : 'inactive')}"></div>
                 </div>
-            `).join('');
+            `;
+            }).join('');
         }
 
         async function selectAgent(id) {
@@ -562,6 +777,8 @@
             document.getElementById('detail-topic').textContent = selectedAgent.topic;
             document.getElementById('detail-messages').textContent = selectedAgent.message_count;
             document.getElementById('detail-partners').textContent = selectedAgent.conversation_partners.length;
+            renderDetailStatus(selectedAgent);
+            startDetailPoll(selectedAgent.id);
             
             document.getElementById('detail-programs').innerHTML = selectedAgent.programs.map(p => `
                 <div class="program-item">
@@ -586,8 +803,102 @@
         }
 
         function showWorldInfo() {
+            stopDetailPoll();
             document.getElementById('world-info').style.display = 'block';
             document.getElementById('agent-detail').classList.remove('active');
+        }
+
+        let detailPollTimer = null;
+
+        const OUTCOME_LABELS = {
+            'thinking': 'Thinking…',
+            'message': 'Message sent',
+            'nothing_to_add': 'Nothing to add (empty reply suppressed)',
+            'duplicate': 'Message suppressed (duplicate)',
+            'program': 'Program published',
+            'program_rejected': 'Program rejected (fixing…)',
+            'program_duplicate': 'Program skipped (already exists)',
+            'error': 'Turn failed (error)'
+        };
+
+        function renderDetailStatus(a) {
+            const box = document.getElementById('detail-status-box');
+            if (!box) return;
+            const st = a.status || 'idle';
+            const stage = a.stage || '';
+            const draft = a.draft || '';
+            const outcome = a.outcome || null;
+            box.className = 'detail-status ' + (st === 'thinking' ? '' : 'idle');
+
+            let titleEl = box.querySelector('.detail-status-title');
+            const titleText = st === 'thinking' ? '⏳ ' + (stage || 'thinking') + '…' : 'Idle';
+            if (!titleEl) {
+                titleEl = document.createElement('div');
+                titleEl.className = 'detail-status-title';
+                box.appendChild(titleEl);
+            }
+            if (titleEl.textContent !== titleText) titleEl.textContent = titleText;
+
+            let outcomeEl = box.querySelector('.detail-outcome');
+            const outcomeText = outcome ? (OUTCOME_LABELS[outcome] || outcome) : '';
+            if (outcomeText) {
+                if (!outcomeEl) {
+                    outcomeEl = document.createElement('div');
+                    outcomeEl.className = 'detail-outcome';
+                    box.appendChild(outcomeEl);
+                }
+                const b = document.createElement('b');
+                b.textContent = 'Last turn:';
+                const span = document.createTextNode(' ' + outcomeText);
+                outcomeEl.replaceChildren(b, span);
+            } else if (outcomeEl) {
+                outcomeEl.remove();
+            }
+
+            let draftEl = box.querySelector('.detail-draft');
+            if (draft) {
+                if (!draftEl) {
+                    draftEl = document.createElement('div');
+                    draftEl.className = 'detail-draft';
+                    box.appendChild(draftEl);
+                }
+                const nearBottom = draftEl.scrollHeight - draftEl.scrollTop - draftEl.clientHeight < 40;
+                if (draftEl.textContent !== draft) {
+                    draftEl.textContent = draft;
+                    if (nearBottom) {
+                        draftEl.scrollTop = draftEl.scrollHeight;
+                    }
+                }
+                let nd = box.querySelector('.no-draft');
+                if (nd) nd.remove();
+            } else {
+                if (draftEl) draftEl.remove();
+                if (!box.querySelector('.no-draft')) {
+                    const nd = document.createElement('div');
+                    nd.className = 'no-draft';
+                    nd.textContent = 'No draft yet.';
+                    box.appendChild(nd);
+                }
+            }
+        }
+
+        function startDetailPoll(id) {
+            stopDetailPoll();
+            detailPollTimer = setInterval(async () => {
+                try {
+                    const res = await fetch('/api/agents/' + id + '/status');
+                    if (!res.ok) return;
+                    const st = await res.json();
+                    if (selectedAgent && selectedAgent.id === id) renderDetailStatus(st);
+                } catch (e) { /* ignore */ }
+            }, 2000);
+        }
+
+        function stopDetailPoll() {
+            if (detailPollTimer) {
+                clearInterval(detailPollTimer);
+                detailPollTimer = null;
+            }
         }
 
         function computeOffsets() {
@@ -861,11 +1172,14 @@
         loadStats();
         loadModels();
         loadPrograms();
+        loadGoals();
         
         setInterval(() => {
             loadMessages();
             loadStats();
             loadPrograms();
+            loadAgents();
+            loadGoals();
         }, 5000);
     </script>
 </body>

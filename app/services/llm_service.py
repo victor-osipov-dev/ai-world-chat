@@ -69,25 +69,76 @@ class LLMService:
         if self._load_task is not None:
             await self._load_task
 
-    def _generate_sync(self, formatted_messages: list[dict], max_tokens: int) -> str:
-        response = self._llama.create_chat_completion(
+    @staticmethod
+    def _trim_formatted(formatted_messages: list[dict]) -> list[dict]:
+        if len(formatted_messages) <= 2:
+            raise ValueError("Context too large to shrink further")
+        return [formatted_messages[0]] + formatted_messages[2:]
+
+    def _create(self, formatted_messages: list[dict], max_tokens: int, stream: bool):
+        return self._llama.create_chat_completion(
             messages=formatted_messages,
             max_tokens=max_tokens,
             temperature=settings.temperature,
             stop=["<|im_end|>", "<|endoftext|>"],
             repeat_penalty=1.3,
-            frequency_penalty=0.3
+            frequency_penalty=0.3,
+            stream=stream
         )
-        return response["choices"][0]["message"]["content"].strip()
 
-    async def generate_async(self, system_prompt: str, messages: list[dict], max_tokens: int = None) -> str:
-        await self._ensure_loaded()
+    def _generate_sync(self, formatted_messages: list[dict], max_tokens: int) -> str:
+        for _attempt in range(5):
+            try:
+                response = self._create(formatted_messages, max_tokens, stream=False)
+                return response["choices"][0]["message"]["content"].strip()
+            except ValueError as e:
+                if "exceed context window" not in str(e):
+                    raise
+                if len(formatted_messages) <= 2:
+                    raise
+                formatted_messages = self._trim_formatted(formatted_messages)
+                logger.warning("Context window overflow, trimmed messages, retrying")
+        return ""
 
+    def _stream_sync(self, formatted_messages: list[dict], max_tokens: int, on_delta) -> str:
+        buffer: list[str] = []
+        for _attempt in range(5):
+            try:
+                stream = self._create(formatted_messages, max_tokens, stream=True)
+                for chunk in stream:
+                    try:
+                        delta = chunk["choices"][0]["delta"].get("content")
+                    except (KeyError, IndexError, TypeError):
+                        delta = None
+                    if delta:
+                        buffer.append(delta)
+                        if on_delta:
+                            on_delta(delta)
+                return ''.join(buffer)
+            except ValueError as e:
+                if "exceed context window" not in str(e):
+                    raise
+                if len(formatted_messages) <= 2:
+                    raise
+                buffer = []
+                if on_delta:
+                    on_delta(None)
+                formatted_messages = self._trim_formatted(formatted_messages)
+                logger.warning("Context window overflow while streaming, trimmed messages, retrying")
+        return ''.join(buffer)
+
+    async def _generate_check(self, system_prompt: str, messages: list[dict], max_tokens: int = None) -> list[dict]:
         formatted_messages = [{"role": "system", "content": system_prompt}]
         for msg in messages:
             role = msg.get("role", "user")
             content = msg.get("content", "")
             formatted_messages.append({"role": role, "content": content})
+        return formatted_messages
+
+    async def generate_async(self, system_prompt: str, messages: list[dict], max_tokens: int = None) -> str:
+        await self._ensure_loaded()
+
+        formatted_messages = await self._generate_check(system_prompt, messages)
 
         async with self._lock:
             if self._llama is None:
@@ -96,6 +147,24 @@ class LLMService:
                 self._generate_sync,
                 formatted_messages,
                 max_tokens or settings.max_tokens
+            )
+
+    async def generate_stream(self, system_prompt: str, messages: list[dict], max_tokens: int = None, on_delta=None) -> str:
+        await self._ensure_loaded()
+
+        formatted_messages = await self._generate_check(system_prompt, messages)
+
+        async with self._lock:
+            if self._llama is None:
+                text = self._mock_response(messages)
+                if on_delta:
+                    on_delta(text)
+                return text
+            return await asyncio.to_thread(
+                self._stream_sync,
+                formatted_messages,
+                max_tokens or settings.max_tokens,
+                on_delta
             )
 
     async def reload_model(self, model_name: str) -> None:

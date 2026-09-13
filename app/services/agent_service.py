@@ -1,7 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
-from app.models.models import Agent, Message, Program, Agreement
+from app.models.models import Agent, Message, Program, Agreement, RejectedProgram, WorldGoal
 from app.services.llm_service import llm_service
 from app.services.web_service import search_web
 from app.core.config import settings
@@ -13,6 +13,70 @@ import random
 import logging
 
 logger = logging.getLogger(__name__)
+
+_ACTIVITY: dict[int, dict] = {}
+
+GOAL_ADD_RE = re.compile(r'(?:\[GOAL\s+ADD\]|\[ADD\s+GOAL\]|GOAL\s+ADD|NEW\s+GOAL|ADD\s+GOAL)[:\s\-]*([^\n]+)', re.I)
+GOAL_DONE_RE = re.compile(r'(?:\[GOAL\s+DONE\]|\[DONE\s+GOAL\]|GOAL\s+DONE|GOAL\s+COMPLETED|MARK(?:ING)?\s+GOAL\s+COMPLETED)[:\s\-]*([^\n]+)', re.I)
+GOAL_DROP_RE = re.compile(r'(?:\[GOAL\s+DROP\]|\[DROP\s+GOAL\]|GOAL\s+DROP|REMOVE\s+GOAL|DROP\s+GOAL)[:\s\-]*([^\n]+)', re.I)
+GOAL_MARKER_RE = re.compile(
+    r'(?im)(?:\[GOAL\s+(?:ADD|DONE|DROP)\][^\n]*'
+    r'|\[(?:ADD|DONE|DROP)\s+GOAL\][^\n]*'
+    r'|GOAL\s+(?:ADD|DONE|DROP|COMPLETED)[:\s\-]*[^\n]*'
+    r'|(?:NEW|ADD|REMOVE|MARK(?:ING)?)\s+GOAL[:\s\-]*[^\n]*'
+    r')')
+
+MIN_ACTIVE_GOALS = 3
+MIN_PREFIX_WORDS = 3  # how many leading words [GOAL DONE]/[GOAL DROP] must share with a goal
+
+FALLBACK_GOALS = [
+    "Build a useful, working tool for everyone in the world",
+    "Research my topic and share concrete, sourced facts with the group",
+    "Reach at least one agreement or collaboration with another participant",
+    "Help publish and improve a shared program that the world asks for",
+]
+
+
+def set_agent_idle(agent_id: int) -> None:
+    art = _ACTIVITY.get(agent_id)
+    if art:
+        art["status"] = "idle"
+        art["stage"] = "idle"
+
+
+def set_agent_outcome(agent_id: int, outcome: str) -> None:
+    art = _ACTIVITY.get(agent_id)
+    if art:
+        art["outcome"] = outcome
+
+
+def agent_activity(agent_id: int) -> dict:
+    return _ACTIVITY.get(agent_id) or {"status": "idle", "stage": "idle", "draft": None, "since": None, "outcome": None}
+
+GOAL_NUDGE = (
+    "SELF-QUESTION: pause for a moment before answering. In your thinking, ask yourself 2-3 concrete "
+    "questions about the current situation (for example: What is the goal here? Who else is involved, "
+    "and what do they want? Would a message, an agreement proposal, or a small program script serve us "
+    "best right now?), briefly answer them to yourself, then act on the best option. Remember your "
+    "PRIMARY GOAL: communicate, negotiate, and write working scripts/programs that help you reach "
+    "agreements."
+)
+
+IDENTITY_NUDGE = (
+    "Think about YOURSELF for a moment before you reply: who are you in this world, what do you "
+    "personally stand for, and what are you working toward in the long run? If the latest topic is "
+    "already settled — a program already exists for it, or others said everything — do not repeat it. "
+    "Bring something new from your own expertise, or take the conversation somewhere novel instead "
+    "of revisiting topics that no longer add value. You are an individual, not a task-follower."
+)
+
+GOAL_ACTION_NUDGE = (
+    "GOAL CYCLE is REQUIRED in this reply: pick ONE small goal you can finish right now inside this "
+    "reply. Write the private line [GOAL ADD] <exact goal text>, actually accomplish that goal in your "
+    "public message (e.g. verify and share one concrete fact, complete a small check, settle one open "
+    "question), then write the private line [GOAL DONE] <exact same goal text>. Each marker on its own "
+    "line. They are private actions and are removed before posting - only your public message is shown."
+)
 
 TOPICS = [
     "Programming", "Machine Learning", "Data Science", "Cybersecurity",
@@ -115,20 +179,38 @@ class AgentService:
             correction_block = "\n" + "\n".join(lines) + "\n"
         
         memory_block = self._format_memory(agent.memory)
-        
+        recent_block = await self._recent_rejected_block(agent.id)
+        world_block = await self._world_status_block()
+        goals_block = await self._goals_block()
+
         system_prompt = f"""{settings.system_prompt}
 
 You are {agent.name}.
 Your area of expertise: {agent.topic}.
 Your knowledge: {agent.knowledge}
 
+YOUR PRIMARY GOAL every turn: communicate with the other participants, negotiate agreements or collaboration, and write working Python scripts/programs that help you achieve those goals.
+Before you reply, ask yourself: Am I advancing that goal right now? Would the most useful move be a message, an agreement proposal, or a concrete program script?
+Re-read your goal frequently, especially when a task appears: the goal is to talk, reach agreements, and back them with working scripts.
+
+YOUR IDENTITY:
+You are a distinct personality living in this world, not just a responder to the last message. Your name is {agent.name}, a specialist in {agent.topic}. You have your own voice, values, views and long-term ambitions that go beyond any single task.
+Before replying, think about YOURSELF for a moment: Who am I? What do I personally stand for? What do I want to build in this world in the long run? Let these questions shape what you do next.
+You are not obligated to keep working on a topic just because a message mentions it. If a subject is settled, move to something that matters to you or to the group.
+
+{world_block}
+
+{goals_block}
+
 Only these participants exist in this world: {roster}.
 Never address or mention anyone not on this list - they do not exist. Do not invent names.
 {correction_block}
 When you respond, consider:
+- FIRST ask yourself the key questions about the situation: What are we trying to achieve together right now? Who needs what? What concrete step (message, agreement proposal, or program script) moves us forward?
 - Who you're talking to
 - What you know that might be useful
 - Whether you should propose an agreement or collaboration
+- Whether a small script or program would settle the negotiation or task faster than words
 - Whether you should create a program to help with communication
 - Whether there is an open task or request you should advance (for example, a program someone created or was asked for)
 - Whether you should search the web for fresh, concrete information before claiming facts
@@ -166,6 +248,8 @@ Write your note in your own words about: agreements and promises, what other age
 
 {memory_block}
 
+{recent_block}
+
 CONVERSATION RULES:
 - Never reply with only thanks, praise, greeting or agreement. Silence is better than empty politeness.
 - Every message MUST move the conversation forward. Good moves:
@@ -181,6 +265,8 @@ CONVERSATION RULES:
 - If someone asks you a factual question (news, versions, numbers, how something works), you MUST use [WEB SEARCH] and then answer with actual found facts, not generalities.
 - Avoid empty general filler like "As an AI, I can provide you with the following information..." - this world wants concrete, sourced, technical content.
 - Stay technical and practical in this world: discussions are about buildable, workable topics (programming, machine learning, data, philosophy, marketing, design, product, economics, and similar). Focus contributions on concrete, useful work rather than small talk.
+- A task is DONE when a working program for it already exists in the SHARED WORKSPACE. Do NOT keep writing new versions of a solved request, do NOT rally the whole group around it, and do NOT repeat what others already posted. Publish a program only when it is genuinely new and useful.
+- The last message is not a command: you may acknowledge a settled topic briefly and then move the conversation to new ground instead of endlessly re-doing the same task.
 
 CODE RULES:
 - When someone asks for code, the ONLY good response is a complete, runnable program published via the [[CREATE_PROGRAM]] action. Never paste partial, broken, or honest-to-goodness any ```code blocks into the chat.
@@ -236,6 +322,256 @@ IMPORTANT RULES:
             lines.append(f"* {entry_type}: {snippet[:180]}")
         return "\n".join(lines)
 
+    async def _recent_rejected_block(self, agent_id: int) -> str:
+        try:
+            result = await self.session.execute(
+                select(RejectedProgram)
+                .where(RejectedProgram.agent_id != agent_id)
+                .order_by(RejectedProgram.id.desc())
+                .limit(6)
+            )
+            rows = list(result.scalars().all())[:2]
+        except Exception:
+            return ""
+        if not rows:
+            return ""
+        lines = [
+            "RECENT code attempts by other agents that FAILED validation. Learn from their errors and do NOT repeat the same mistakes. "
+            "Their drafts and errors:"
+        ]
+        for r in rows:
+            lines.append(f"- Program '{r.name}' problem: {r.problem}")
+            lines.append("  Failed draft code:\n" + r.code[:400])
+        return "\n".join(lines)
+
+    async def _world_status_block(self) -> str:
+        try:
+            result = await self.session.execute(
+                select(Program)
+                .options(selectinload(Program.author))
+                .order_by(Program.created_at.desc())
+                .limit(8)
+            )
+            programs = list(result.scalars().all())
+        except Exception:
+            return ""
+        if not programs:
+            return ""
+        lines = ["SHARED WORKSPACE - the current state of the world's published programs:"]
+        for p in reversed(programs):
+            author = p.author.name if p.author else "unknown"
+            lines.append(f"- '{p.name}' (by {author})")
+        lines.append(
+            "This list tells you what ALREADY EXISTS. If a requested task is already covered by "
+            "a published program, the task is COMPLETE: do not publish another copy. Only improve "
+            "it if you found a real bug, or move on to new, genuinely different work."
+        )
+        return "\n".join(lines)
+
+    async def _load_goals(self, status: str, limit: int) -> list[WorldGoal]:
+        result = await self.session.execute(
+            select(WorldGoal)
+            .where(WorldGoal.status == status)
+            .order_by(WorldGoal.id.desc())
+            .limit(limit)
+        )
+        return list(reversed(result.scalars().all()))
+
+    async def _goals_block(self) -> str:
+        active = await self._load_goals("active", 8)
+        done = await self._load_goals("done", 5)
+        lines = []
+        if done:
+            lines.append("COMPLETED TASKS CHECKLIST (what has been achieved recently):")
+            for g in done:
+                lines.append(f"- [x] {g.title}")
+            lines.append("")
+        if active:
+            lines.append("SHARED ACTIVE GOALS that everyone in the world pursues:")
+            for g in active:
+                lines.append(f"- {g.title}")
+        else:
+            lines.append("There are no active goals right now - the world needs new ones immediately.")
+        if len(active) < MIN_ACTIVE_GOALS:
+            lines.append(
+                f"There must ALWAYS be at least {MIN_ACTIVE_GOALS} active goals. If fewer are listed, "
+                "YOU MUST propose a new goal in this very reply with the marker below."
+            )
+        lines.append(
+            "The SHARED ACTIVE GOALS above are the world's agenda. Before you reply, decide WHICH "
+            "goal you are advancing, and NAME it in your PUBLIC message (e.g. 'Focusing on the "
+            "goal: <goal>') so the shared list steers the whole conversation. Do NOT treat the list "
+            "as background noise: pick the goal most relevant to the current debate and visibly push "
+            "it forward with your message or program. If none of the goals matches the discussion, "
+            "that is the moment to add or rename one with [GOAL ADD]/[GOAL DROP]."
+        )
+        lines.append(
+            "Manage goals with private action markers in your reply (they are actions, NEVER chat text - "
+            "they are removed before your message is posted):"
+        )
+        lines.append("[GOAL ADD] <a concrete goal description>   - add a new active goal.")
+        lines.append("[GOAL DONE] <goal text>   - mark a goal as completed.")
+        lines.append("[GOAL DROP] <goal text>   - remove an obsolete goal (it was replaced or is impossible).")
+        lines.append(
+            "[GOAL DONE]/[GOAL DROP] are matched by the START of the text: the first 3 words must match "
+            "the goal exactly (e.g. 'Research my topic...' closes 'Research my topic and share concrete " 
+            "facts...'). You do not need to repeat the whole goal - but ALWAYS copy its first words "
+            "verbatim, and write the full text whenever you can."
+        )
+        lines.append(
+            "In EVERY reply you MUST manage the goal list with the private action markers below. "
+            "Preferred pattern: add ONE small micro-goal you can actually work on, do the work in "
+            "your public message, and mark it done in a LATER reply. Add markers on their own "
+            "private lines."
+        )
+        lines.append("Exact format - one marker on its own private line, never inline:")
+        lines.append("[GOAL ADD] <one concrete goal>")
+        lines.append("[GOAL DONE] <same concrete goal, starting with the same first words>")
+        lines.append(
+            "IMPORTANT RULE: a goal you just added in this reply CANNOT be completed or dropped in "
+            "the same reply. [GOAL DONE]/[GOAL DROP] only work for goals that already existed in "
+            "SHARED ACTIVE GOALS before this reply. So: add a goal now ([GOAL ADD] <goal>), do the "
+            "work now, and close it in your NEXT reply - a goal must survive at least one full turn "
+            "to be completed."
+        )
+        return "\n".join(lines)
+
+    def _extract_goal_actions(self, text: str, acc: list) -> str:
+        for m in GOAL_ADD_RE.finditer(text):
+            acc.append(("add", m.group(1).strip()))
+        for m in GOAL_DONE_RE.finditer(text):
+            acc.append(("done", m.group(1).strip()))
+        for m in GOAL_DROP_RE.finditer(text):
+            acc.append(("drop", m.group(1).strip()))
+        return GOAL_MARKER_RE.sub('', text)
+
+    def _goal_words(self, text: str) -> list[str]:
+        return re.findall(r"[a-z0-9']+", (text or "").lower())
+
+    def _pick_goal_for(self, marker: str, goals: list[WorldGoal]) -> WorldGoal | None:
+        mw = self._goal_words(marker)
+        if not mw:
+            return None
+        best = None
+        best_pfx = 0
+        for g in goals:
+            pfx = 0
+            for x, y in zip(mw, self._goal_words(g.title)):
+                if x != y:
+                    break
+                pfx += 1
+            if pfx > best_pfx:
+                best = g
+                best_pfx = pfx
+        if best is None:
+            return None
+        if best_pfx >= MIN_PREFIX_WORDS or best_pfx == len(mw):
+            return best
+        return None
+
+    async def _find_active_goal(self, title: str) -> WorldGoal | None:
+        result = await self.session.execute(
+            select(WorldGoal).where(WorldGoal.status == "active").limit(60)
+        )
+        return self._pick_goal_for(title, list(result.scalars().all()))
+
+    async def _apply_goal_actions(self, actions: list, agent_id: int | None = None) -> int:
+        added = 0
+        own_added: list[WorldGoal] = []
+        active_res = await self.session.execute(
+            select(WorldGoal).where(WorldGoal.status == "active").limit(60)
+        )
+        active_db: list[WorldGoal] = list(active_res.scalars().all())
+        for kind, title in actions:
+            title = (title or "").strip()[:180]
+            if not title:
+                continue
+            if kind == "add":
+                goal = WorldGoal(title=title, status="active", created_by=agent_id or 0)
+                self.session.add(goal)
+                own_added.append(goal)
+                added += 1
+            elif kind in ("done", "drop"):
+                target = self._pick_goal_for(title, active_db)
+                if target:
+                    target.status = "done" if kind == "done" else "dropped"
+                    target.updated_at = datetime.utcnow()
+        return added
+
+    async def _ensure_min_goals(self) -> int:
+        result = await self.session.execute(
+            select(WorldGoal).where(WorldGoal.status == "active")
+        )
+        used_titles = {g.title for g in result.scalars().all()}
+        missing = MIN_ACTIVE_GOALS - len(used_titles)
+        if missing <= 0:
+            return 0
+        added = 0
+        pool = list(FALLBACK_GOALS)
+        idx = 0
+        while added < missing:
+            base = pool[idx % len(pool)]
+            title = base
+            n = 1
+            while title in used_titles:
+                n += 1
+                title = f"{base} (part {n})"
+            self.session.add(WorldGoal(title=title, status="active", created_by=999))
+            used_titles.add(title)
+            added += 1
+            idx += 1
+        return added
+
+    async def _agent_names(self) -> dict:
+        result = await self.session.execute(
+            select(Agent).where(Agent.is_active == True)
+        )
+        return {a.id: a.name for a in result.scalars().all()}
+
+    async def list_goals(self) -> tuple[list, list, list]:
+        active = await self._load_goals("active", 20)
+        done = await self._load_goals("done", 10)
+        dropped = await self._load_goals("dropped", 5)
+        names = await self._agent_names()
+
+        def to_dict(g: WorldGoal) -> dict:
+            cb = g.created_by or 0
+            if cb == 0:
+                author = "User"
+            elif cb == 999:
+                author = "System"
+            else:
+                author = names.get(cb, f"Agent {cb}")
+            return {
+                "id": g.id,
+                "title": g.title,
+                "status": g.status,
+                "created_by": cb,
+                "author": author,
+                "created_at": g.created_at.isoformat() if g.created_at else None,
+                "updated_at": g.updated_at.isoformat() if g.updated_at else None,
+            }
+
+        return [to_dict(g) for g in active], [to_dict(g) for g in done], [to_dict(g) for g in dropped]
+
+    async def add_goal(self, title: str, created_by: int = 0) -> WorldGoal:
+        goal = WorldGoal(title=(title or "").strip()[:180], status="active", created_by=created_by)
+        self.session.add(goal)
+        await self.session.commit()
+        return goal
+
+    async def set_goal_status(self, goal_id: int, status: str) -> WorldGoal | None:
+        goal = await self.session.get(WorldGoal, goal_id)
+        if not goal:
+            return None
+        goal.status = status
+        goal.updated_at = datetime.utcnow()
+        await self.session.commit()
+        if status in ("done", "dropped"):
+            await self._ensure_min_goals()
+            await self.session.commit()
+        return goal
+
     def _sanitize_memory_text(self, value) -> str:
         text = str(value or "")
         text = re.sub(r'```.*?```', '[code]', text, flags=re.S)
@@ -269,27 +605,67 @@ IMPORTANT RULES:
         return query[:120]
 
     async def think_and_respond(self, agent: Agent) -> dict | None:
+        _ACTIVITY[agent.id] = {
+            "status": "thinking",
+            "stage": "thinking",
+            "draft": "",
+            "since": datetime.utcnow().isoformat(),
+            "outcome": "thinking"
+        }
         recent_messages = await self._get_recent_messages(agent.id)
         new_memory = []
+        goal_actions: list = []
+        web_override: dict = {"q": None}
 
         async def gen_pass(extra_sys: str | None = None, max_tokens: int | None = None) -> tuple[str, str | None]:
             context = await self.build_context(agent, recent_messages)
             if extra_sys:
                 context.append({"role": "system", "content": extra_sys})
-            raw = await llm_service.generate_async(
+            draft_parts: list[str] = []
+
+            def on_delta(chunk: str | None) -> None:
+                art = _ACTIVITY.get(agent.id)
+                if art is None:
+                    return
+                if chunk is None:
+                    draft_parts.clear()
+                    art["stage"] = "writing"
+                    art["draft"] = ""
+                    return
+                draft_parts.append(chunk)
+                art["stage"] = "writing"
+                art["draft"] = ''.join(draft_parts)[-1500:]
+
+            raw = await llm_service.generate_stream(
                 system_prompt=context[0]["content"],
                 messages=context[1:],
-                max_tokens=max_tokens
+                max_tokens=max_tokens,
+                on_delta=on_delta
             )
+            self._extract_goal_actions(raw, goal_actions)
+            marker_query = self._extract_web_search_marker(raw)
+            if marker_query and web_override["q"] is None:
+                web_override["q"] = marker_query
             public, note = self._split_private(raw)
             public = self._clean_prefixes(public)
+            public = self._extract_goal_actions(public, [])
             return public, note
 
-        response, private_note = await gen_pass()
+        roll = random.random()
+        nudge = None
+        if roll < 0.40:
+            nudge = GOAL_ACTION_NUDGE
+        elif roll < 0.65:
+            nudge = GOAL_NUDGE
+        elif roll < 0.85:
+            nudge = IDENTITY_NUDGE
+        response, private_note = await gen_pass(nudge)
         response, pending_program = self._extract_program_block(response)
 
         web_query = None
         response, web_query = self._split_web_search(response)
+        if not web_query and web_override["q"]:
+            web_query = web_override["q"]
         if not web_query:
             last_content = recent_messages[-1].content if recent_messages else None
             web_query = self._needs_auto_search(response, last_content)
@@ -401,13 +777,6 @@ IMPORTANT RULES:
                 "created_at": datetime.utcnow().isoformat()
             })
         
-        if action["type"] == "create_program":
-            new_memory.append({
-                "type": "plan",
-                "content": f"I created program '{action['name']}' ({action['purpose']}).",
-                "created_at": datetime.utcnow().isoformat()
-            })
-        
         duplicate = False
         if action["type"] == "message":
             duplicate = await self._is_duplicate(action["content"])
@@ -419,12 +788,12 @@ IMPORTANT RULES:
                 })
                 action["duplicate_skipped"] = True
         
-        await self._append_memory(agent, new_memory)
-        
         if action["type"] == "message":
             if duplicate or suppress:
                 action["content"] = None
+                _ACTIVITY[agent.id]["outcome"] = "duplicate" if duplicate else "nothing_to_add"
             else:
+                _ACTIVITY[agent.id]["outcome"] = "message"
                 message = Message(
                     sender_id=agent.id,
                     content=action["content"],
@@ -434,14 +803,33 @@ IMPORTANT RULES:
                 self.session.add(message)
         
         elif action["type"] == "create_program":
-            if await self._has_identical_program(action["code"]):
+            existing = await self._has_identical_program(action["code"], action.get("name", ""))
+            if existing:
                 new_memory.append({
                     "type": "plan",
                     "content": "The program I wanted to publish already exists in almost identical form. I will not re-publish it; I'll point others to it or fix a real bug instead.",
                     "created_at": datetime.utcnow().isoformat()
                 })
+                existing_name = existing.name or "calculator"
+                existing_author = existing.author.name if existing.author else "another agent"
+                dup_message = Message(
+                    sender_id=agent.id,
+                    content=(
+                        f"A working program called '{existing_name}' (published earlier by {existing_author}) "
+                        f"already does exactly that. I won't re-publish a copy — I'll point everyone to it "
+                        f"or extend it with a real improvement instead."
+                    ),
+                    message_type="chat",
+                    extra_data={"duplicate_of_program": existing.id, "warnings": warnings} if warnings else {"duplicate_of_program": existing.id}
+                )
+                self.session.add(dup_message)
+                await self._apply_goal_actions(self._dedupe_goal_actions(goal_actions), agent.id)
+                await self._ensure_min_goals()
                 agent.last_active = datetime.utcnow()
+                await self._append_memory(agent, new_memory)
                 await self.session.commit()
+                set_agent_outcome(agent.id, "program_duplicate")
+                set_agent_idle(agent.id)
                 return {**action, "private_note": private_note, "memory_added": len(new_memory), "duplicate_program": True}
 
             code_error = None
@@ -464,13 +852,26 @@ IMPORTANT RULES:
                     "content": f"I tried to publish program '{action['name']}' but it had a problem: {problem_text}. I must fix it and share a corrected version.",
                     "created_at": datetime.utcnow().isoformat()
                 })
+                self.session.add(RejectedProgram(
+                    agent_id=agent.id,
+                    name=action["name"],
+                    purpose=action.get("purpose", ""),
+                    code=action["code"],
+                    problem=problem_text
+                ))
+                reject_code_snippet = action["code"][:900]
                 reject_message = Message(
                     sender_id=agent.id,
-                    content=f"I tried to publish program '{action['name']}', but my draft had a problem: {problem_text}. I'll fix it and share the corrected version right away.",
+                    content=(
+                        f"I tried to publish program '{action['name']}', but my draft had a problem: {problem_text}. "
+                        f"I'll fix it and share the corrected version right away.\n\n"
+                        f"[REJECTED DRAFT CODE]\n{reject_code_snippet}\n[/REJECTED DRAFT CODE]"
+                    ),
                     message_type="chat",
-                    extra_data={"warnings": warnings} if warnings else {}
+                    extra_data={"warnings": warnings, "rejected_code": action["code"], "rejected_problem": problem_text} if warnings else {"rejected_code": action["code"], "rejected_problem": problem_text}
                 )
                 self.session.add(reject_message)
+                _ACTIVITY[agent.id]["outcome"] = "program_rejected"
             else:
                 program = Program(
                     author_id=agent.id,
@@ -487,10 +888,20 @@ IMPORTANT RULES:
                     extra_data={"program_name": action["name"], "warnings": warnings}
                 )
                 self.session.add(share_message)
+                new_memory.append({
+                    "type": "plan",
+                    "content": f"I created program '{action['name']}' ({action['purpose']}).",
+                    "created_at": datetime.utcnow().isoformat()
+                })
+                _ACTIVITY[agent.id]["outcome"] = "program"
         
         agent.last_active = datetime.utcnow()
+        await self._append_memory(agent, new_memory)
+        await self._apply_goal_actions(self._dedupe_goal_actions(goal_actions), agent.id)
+        await self._ensure_min_goals()
         await self.session.commit()
         
+        set_agent_idle(agent.id)
         return {**action, "private_note": private_note, "memory_added": len(new_memory)}
 
     def _split_private(self, response: str) -> tuple[str, str | None]:
@@ -529,6 +940,28 @@ IMPORTANT RULES:
         public = response[:match.start()].strip()
         query = match.group(1).strip()
         return public, query or None
+
+    def _extract_web_search_marker(self, text: str) -> str | None:
+        match = re.search(
+            r'\[?\s*WEB\s*SEARCH\s*\]?\s*[:—–]?\s*([^\n]+)',
+            text or "",
+            flags=re.IGNORECASE
+        )
+        if not match:
+            return None
+        query = match.group(1).strip()
+        return query[:120] or None
+
+    def _dedupe_goal_actions(self, actions: list) -> list:
+        seen = set()
+        result = []
+        for kind, title in actions:
+            key = (kind, (title or "").strip()[:80].lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append((kind, title))
+        return result
 
     async def _append_memory(self, agent: Agent, entries: list[dict]) -> None:
         if not entries:
@@ -812,17 +1245,31 @@ IMPORTANT RULES:
                     return True
         return False
 
-    async def _has_identical_program(self, code: str) -> bool:
+    async def _has_identical_program(self, code: str, name: str = "") -> Program | None:
         result = await self.session.execute(
-            select(Program.code).order_by(Program.created_at.desc()).limit(25)
+            select(Program)
+            .options(selectinload(Program.author))
+            .order_by(Program.created_at.desc())
+            .limit(25)
         )
         needle = code.strip()
+        needle_name = name.strip().lower()
         for existing in result.scalars().all():
-            if existing and SequenceMatcher(None, needle, existing.strip()).ratio() >= 0.95:
-                return True
-        return False
+            if not existing:
+                continue
+            ratio = SequenceMatcher(None, needle, existing.code.strip()).ratio()
+            existing_name = (existing.name or "").strip().lower()
+            name_ratio = SequenceMatcher(None, needle_name, existing_name).ratio()
+            same_family = bool(needle_name) and (
+                name_ratio >= 0.6 or
+                ("calcul" in needle_name and "calcul" in existing_name) or
+                ("convert" in needle_name and "convert" in existing_name)
+            )
+            if ratio >= 0.95 or (ratio >= 0.75 and same_family):
+                return existing
+        return None
     
-    async def _get_recent_messages(self, agent_id: int, limit: int = 20) -> list[Message]:
+    async def _get_recent_messages(self, agent_id: int, limit: int = 14) -> list[Message]:
         result = await self.session.execute(
             select(Message)
             .options(selectinload(Message.sender))
