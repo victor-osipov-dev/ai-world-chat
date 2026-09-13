@@ -2,6 +2,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from app.models.models import Message, Agent
+from app.core.utils import utc_iso
 from datetime import datetime
 import logging
 
@@ -53,7 +54,7 @@ class ChatService:
                 "content": msg.content,
                 "message_type": msg.message_type,
                 "extra_data": msg.extra_data,
-                "created_at": msg.created_at.isoformat() if msg.created_at else None
+                "created_at": utc_iso(msg.created_at)
             }
             for msg in messages
         ]
@@ -78,7 +79,7 @@ class ChatService:
                 "id": msg.id,
                 "content": msg.content,
                 "message_type": msg.message_type,
-                "created_at": msg.created_at.isoformat() if msg.created_at else None
+                "created_at": utc_iso(msg.created_at)
             }
             for msg in messages
         ]

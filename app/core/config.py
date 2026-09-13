@@ -9,7 +9,8 @@ class Settings(BaseSettings):
     # LLM
     model_path: str = "models/qwen2.5-3b-instruct-q4_k_m.gguf"
     n_ctx: int = 8192
-    n_threads: int = 6
+    n_threads: int = 8
+    n_batch: int = 2048
     temperature: float = 0.8
     max_tokens: int = 768
     memory_limit: int = 30

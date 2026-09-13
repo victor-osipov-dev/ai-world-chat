@@ -1,6 +1,9 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-from app.models.models import Program, Agent
+from sqlalchemy import select, desc
+from sqlalchemy.orm import selectinload
+from app.models.models import Program, Agent, ProgramRun
+from app.services.runner_service import run_python
+from app.core.utils import utc_iso
 import logging
 
 logger = logging.getLogger(__name__)
@@ -47,7 +50,7 @@ class ProgramService:
                 "purpose": p.purpose,
                 "code": p.code,
                 "version": p.version,
-                "created_at": p.created_at.isoformat() if p.created_at else None
+                "created_at": utc_iso(p.created_at)
             }
             for p, author_name in rows
         ]
@@ -65,7 +68,7 @@ class ProgramService:
                 "purpose": p.purpose,
                 "code": p.code,
                 "version": p.version,
-                "created_at": p.created_at.isoformat() if p.created_at else None
+                "created_at": utc_iso(p.created_at)
             }
             for p in programs
         ]
@@ -83,3 +86,78 @@ class ProgramService:
             "author_id": program.author_id,
             "shared_by": shared_by
         }
+
+    def _run_dict(self, run: ProgramRun) -> dict:
+        return {
+            "id": run.id,
+            "program_id": run.program_id,
+            "agent_id": run.agent_id,
+            "agent": run.agent.name if run.agent else None,
+            "status": run.status,
+            "exit_code": run.exit_code,
+            "output": run.output or "",
+            "error": run.error or "",
+            "duration_ms": run.duration_ms,
+            "created_at": utc_iso(run.created_at)
+        }
+
+    async def run_program(self, program_id: int, agent_id: int | None = None,
+                          stdin: str = "", timeout: int = 20) -> dict | None:
+        program = await self.get_program(program_id)
+        if not program:
+            return None
+        result = await run_python(program.code, stdin or "", timeout=timeout)
+        run = ProgramRun(
+            program_id=program.id,
+            agent_id=agent_id,
+            status=result["status"],
+            exit_code=result.get("exit_code"),
+            output=result.get("output") or "",
+            error=result.get("error") or "",
+            input_text=stdin or "",
+            duration_ms=result.get("duration_ms"),
+        )
+        self.session.add(run)
+        for attempt in range(4):
+            try:
+                await self.session.commit()
+                break
+            except Exception as e:
+                if "locked" in str(e) and attempt < 3:
+                    import asyncio
+                    await asyncio.sleep(1.0)
+                    self.session.expire_all()
+                    continue
+                raise
+        await self.session.refresh(run)
+        return self._run_dict(run)
+
+    async def list_runs(self, program_id: int, limit: int = 20) -> list[dict]:
+        result = await self.session.execute(
+            select(ProgramRun)
+            .options(selectinload(ProgramRun.agent))
+            .where(ProgramRun.program_id == program_id)
+            .order_by(desc(ProgramRun.id))
+            .limit(limit)
+        )
+        runs = list(result.scalars().all())
+        runs.reverse()
+        return [self._run_dict(r) for r in runs]
+
+    async def latest_runs_map(self, program_ids: list[int], limit: int = 15) -> dict[int, dict]:
+        """Return {program_id: latest run dict} for the given program ids."""
+        if not program_ids:
+            return {}
+        result = await self.session.execute(
+            select(ProgramRun)
+            .options(selectinload(ProgramRun.agent))
+            .where(ProgramRun.program_id.in_(program_ids))
+            .order_by(desc(ProgramRun.id))
+            .limit(limit * 3)
+        )
+        runs = result.scalars().all()
+        latest: dict[int, dict] = {}
+        for run in sorted(runs, key=lambda r: r.id, reverse=True):
+            if run.program_id not in latest:
+                latest[run.program_id] = self._run_dict(run)
+        return latest

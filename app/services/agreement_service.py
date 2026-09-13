@@ -2,6 +2,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from app.models.models import Agreement, AgreementParticipant, Agent
+from app.core.utils import utc_iso
 import logging
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ class AgreementService:
                 "program_id": a.program_id,
                 "is_active": a.is_active,
                 "participant_count": len(a.participants),
-                "created_at": a.created_at.isoformat() if a.created_at else None
+                "created_at": utc_iso(a.created_at)
             }
             for a in agreements
         ]
@@ -104,7 +105,7 @@ class AgreementService:
                 "description": p.agreement.description,
                 "terms": p.agreement.terms,
                 "accepted": p.accepted,
-                "created_at": p.agreement.created_at.isoformat() if p.agreement.created_at else None
+                "created_at": utc_iso(p.agreement.created_at)
             }
             for p in participants
             if p.agreement

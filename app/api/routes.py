@@ -6,6 +6,7 @@ from app.services.chat_service import ChatService
 from app.services.program_service import ProgramService
 from app.services.agreement_service import AgreementService
 from app.services.llm_service import llm_service
+from app.core.utils import utc_iso
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api", tags=["api"])
@@ -50,6 +51,51 @@ class CreateGoalRequest(BaseModel):
     title: str
 
 
+class RunProgramRequest(BaseModel):
+    agent_id: int | None = None
+    stdin: str = ""
+    timeout: int | None = 20
+
+
+@router.get("/logs")
+async def list_logs(limit: int = 100, session: AsyncSession = Depends(get_session)):
+    from sqlalchemy import select
+    from app.models.models import EventLog
+    limit = max(1, min(limit, 500))
+    result = await session.execute(select(EventLog).order_by(EventLog.id.desc()).limit(limit))
+    rows = list(result.scalars().all())[::-1]
+    names = await AgentService(session)._agent_names()
+    return [{
+        "id": e.id,
+        "ts": utc_iso(e.created_at),
+        "event_type": e.event_type,
+        "agent_id": e.agent_id,
+        "agent": names.get(e.agent_id) if e.agent_id else ("System" if not e.agent_id else f"Agent {e.agent_id}"),
+        "payload": e.payload or {}
+    } for e in rows]
+
+
+@router.get("/logs/reasoning")
+async def list_reasoning(limit: int = 30, agent_id: int | None = None, session: AsyncSession = Depends(get_session)):
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+    from app.models.models import AgentReasoning
+    limit = max(1, min(limit, 300))
+    q = select(AgentReasoning).order_by(AgentReasoning.id.desc()).limit(limit)
+    if agent_id:
+        q = q.where(AgentReasoning.agent_id == agent_id)
+    result = await session.execute(q.options(selectinload(AgentReasoning.agent)))
+    rows = list(result.scalars().all())[::-1]
+    return [{
+        "id": r.id,
+        "ts": utc_iso(r.created_at),
+        "agent_id": r.agent_id,
+        "agent": r.agent.name if r.agent else str(r.agent_id),
+        "stage": r.stage,
+        "raw": r.raw
+    } for r in rows]
+
+
 @router.get("/goals")
 async def list_goals(session: AsyncSession = Depends(get_session)):
     service = AgentService(session)
@@ -76,6 +122,14 @@ async def goal_action(goal_id: int, action: str, session: AsyncSession = Depends
     if not goal:
         raise HTTPException(404, "Goal not found")
     return {"id": goal.id, "status": goal.status, "ok": True}
+
+
+@router.delete("/goals/{goal_id}")
+async def delete_goal(goal_id: int, session: AsyncSession = Depends(get_session)):
+    service = AgentService(session)
+    if not await service.delete_goal(goal_id):
+        raise HTTPException(404, "Goal not found")
+    return {"id": goal_id, "ok": True}
 
 
 @router.get("/models")
@@ -105,7 +159,7 @@ async def list_agents(session: AsyncSession = Depends(get_session)):
             "name": a.name,
             "topic": a.topic,
             "is_active": a.is_active,
-            "last_active": a.last_active.isoformat() if a.last_active else None,
+            "last_active": utc_iso(a.last_active),
             "status": (agent_activity(a.id) or {}).get("status", "idle"),
             "stage": (agent_activity(a.id) or {}).get("stage", "idle"),
             "draft": (agent_activity(a.id) or {}).get("draft") or "",
@@ -154,7 +208,7 @@ async def get_agent(agent_id: int, session: AsyncSession = Depends(get_session))
         "knowledge": agent.knowledge,
         "memory": agent.memory or [],
         "is_active": agent.is_active,
-        "last_active": agent.last_active.isoformat() if agent.last_active else None,
+        "last_active": utc_iso(agent.last_active),
         "status": (agent_activity(agent.id) or {}).get("status", "idle"),
         "stage": (agent_activity(agent.id) or {}).get("stage", "idle"),
         "draft": (agent_activity(agent.id) or {}).get("draft") or "",
@@ -198,7 +252,24 @@ async def send_message(req: SendMessageRequest,
     service = ChatService(session)
     msg = await service.send_message(req.sender_id, req.content, 
                                      target_agent_id=req.target_agent_id)
-    return {"id": msg.id, "created_at": msg.created_at.isoformat()}
+    return {"id": msg.id, "created_at": utc_iso(msg.created_at)}
+
+
+@router.post("/programs/{program_id}/run")
+async def run_program(program_id: int, req: RunProgramRequest,
+                      session: AsyncSession = Depends(get_session)):
+    service = ProgramService(session)
+    result = await service.run_program(program_id, req.agent_id, req.stdin or "", req.timeout or 20)
+    if result is None:
+        raise HTTPException(404, "Program not found")
+    return result
+
+
+@router.get("/programs/{program_id}/runs")
+async def list_program_runs(program_id: int, limit: int = 20,
+                            session: AsyncSession = Depends(get_session)):
+    service = ProgramService(session)
+    return await service.list_runs(program_id, limit)
 
 
 @router.get("/programs")

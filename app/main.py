@@ -4,6 +4,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse
 from contextlib import asynccontextmanager
 from app.core.database import init_db, async_session
+from app.models.models import EventLog
 from app.services.llm_service import llm_service
 from app.services.scheduler import Scheduler
 from app.services.agent_service import AgentService
@@ -25,6 +26,9 @@ async def lifespan(app: FastAPI):
     await init_db()
     await _seed_goals()
     llm_service.start_load()
+    async with async_session() as session:
+        session.add(EventLog(event_type="app_startup", payload={"model": llm_service.current_model_name()}))
+        await session.commit()
     yield
     await scheduler.stop()
 

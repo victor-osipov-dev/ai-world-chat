@@ -1,10 +1,13 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
-from app.models.models import Agent, Message, Program, Agreement, RejectedProgram, WorldGoal
+from app.models.models import Agent, Message, Program, Agreement, RejectedProgram, WorldGoal, EventLog, AgentReasoning
 from app.services.llm_service import llm_service
 from app.services.web_service import search_web
+from app.services.program_service import ProgramService
+from app.services.runner_service import run_python
 from app.core.config import settings
+from app.core.utils import utc_iso
 from datetime import datetime
 from difflib import SequenceMatcher
 import re
@@ -16,18 +19,50 @@ logger = logging.getLogger(__name__)
 
 _ACTIVITY: dict[int, dict] = {}
 
-GOAL_ADD_RE = re.compile(r'(?:\[GOAL\s+ADD\]|\[ADD\s+GOAL\]|GOAL\s+ADD|NEW\s+GOAL|ADD\s+GOAL)[:\s\-]*([^\n]+)', re.I)
-GOAL_DONE_RE = re.compile(r'(?:\[GOAL\s+DONE\]|\[DONE\s+GOAL\]|GOAL\s+DONE|GOAL\s+COMPLETED|MARK(?:ING)?\s+GOAL\s+COMPLETED)[:\s\-]*([^\n]+)', re.I)
-GOAL_DROP_RE = re.compile(r'(?:\[GOAL\s+DROP\]|\[DROP\s+GOAL\]|GOAL\s+DROP|REMOVE\s+GOAL|DROP\s+GOAL)[:\s\-]*([^\n]+)', re.I)
+# Markers MUST be bracketed ([GOAL ADD]) or bare only when followed by a colon
+# ("GOAL DONE: ..."). The bare unbracketed forms used to match natural English
+# like "goal adoption" / "goal addition" and produced garbage goals from the
+# model's own thinking, so they are no longer accepted.
+GOAL_ADD_RE = re.compile(r'(?:\[GOAL\s+ADD\]|\[ADD\s+GOAL\]|GOAL\s+ADD\s*:)\s*[:—–\-]?\s*([^\n]+)', re.I)
+GOAL_DONE_RE = re.compile(r'(?:\[GOAL\s+DONE\]|\[DONE\s+GOAL\]|GOAL\s+DONE\s*:)\s*[:—–\-]?\s*([^\n]+)', re.I)
+GOAL_DROP_RE = re.compile(r'(?:\[GOAL\s+DROP\]|\[DROP\s+GOAL\]|GOAL\s+DROP\s*:)\s*[:—–\-]?\s*([^\n]+)', re.I)
+# Note: this marker-stripper is deliberately BROADER than the extraction
+# regexes above - it only removes marker remnants from public text, so even
+# mis-formatted markers must not leak into chat. Extraction stays strict.
 GOAL_MARKER_RE = re.compile(
     r'(?im)(?:\[GOAL\s+(?:ADD|DONE|DROP)\][^\n]*'
     r'|\[(?:ADD|DONE|DROP)\s+GOAL\][^\n]*'
-    r'|GOAL\s+(?:ADD|DONE|DROP|COMPLETED)[:\s\-]*[^\n]*'
+    r'|GOAL\s+(?:ADD|DONE|DROP|COMPLETED)[:\s\-]+[^\n]*'
     r'|(?:NEW|ADD|REMOVE|MARK(?:ING)?)\s+GOAL[:\s\-]*[^\n]*'
     r')')
 
+RUN_PROGRAM_RE = re.compile(
+    r'\[\[?\s*RUN[_\s]*PROGRAM\s*\]\]?\s*[:—–]?\s*(\d+)',
+    re.I
+)
+
+# Optional: hand the floor to a specific participant for the next tick.
+NEXT_AGENT_RE = re.compile(
+    r'\[\[?\s*NEXT[_\s]*AGENT\s*\]*\s*[:—–]?\s*([^\n\]\[]*)',
+    re.I
+)
+
+# Optional: attach ONE short concrete insight as a footnote under the message.
+INSIGHT_RE = re.compile(
+    r'\[\[?\s*INSIGHT\s*\]*\s*[:—–]\s*([^\n]+)',
+    re.I
+)
+
 MIN_ACTIVE_GOALS = 3
 MIN_PREFIX_WORDS = 3  # how many leading words [GOAL DONE]/[GOAL DROP] must share with a goal
+
+# Titles starting with a continuation word are almost certainly thinking-noise
+# (e.g. "followed by verifying the integration..."), not real goals.
+_GOAL_FRAGMENT_STARTERS = {
+    "ition", "addition", "followed", "would", "then", "the", "if", "so", "but",
+    "and", "this", "that", "once", "which", "while", "plus", "another", "next",
+    "also", "in", "on", "by", "to", "for", "with", "just", "let", "when",
+}
 
 FALLBACK_GOALS = [
     "Build a useful, working tool for everyone in the world",
@@ -71,11 +106,12 @@ IDENTITY_NUDGE = (
 )
 
 GOAL_ACTION_NUDGE = (
-    "GOAL CYCLE is REQUIRED in this reply: pick ONE small goal you can finish right now inside this "
-    "reply. Write the private line [GOAL ADD] <exact goal text>, actually accomplish that goal in your "
-    "public message (e.g. verify and share one concrete fact, complete a small check, settle one open "
-    "question), then write the private line [GOAL DONE] <exact same goal text>. Each marker on its own "
-    "line. They are private actions and are removed before posting - only your public message is shown."
+    "GOAL CYCLE is REQUIRED in this reply: pick ONE small goal you can work on, write the "
+    "private line [GOAL ADD] <goal text>, then actually accomplish that goal in your public "
+    "message (verify and share one concrete fact, complete a small check, settle one open "
+    "question). Do NOT mark it done yet - [GOAL DONE] only works in a LATER reply, after the "
+    "goal has appeared in SHARED ACTIVE GOALS for at least one full turn. In a later reply "
+    "you may write [GOAL DONE] <goal text> once it is truly finished."
 )
 
 TOPICS = [
@@ -111,6 +147,27 @@ LAST_NAMES = [
 class AgentService:
     def __init__(self, session: AsyncSession):
         self.session = session
+
+    def _log_event(self, event_type: str, agent_id: int | None = None, payload: dict | None = None) -> None:
+        self.session.add(EventLog(
+            event_type=event_type,
+            agent_id=agent_id,
+            payload=payload or {}
+        ))
+
+    async def _log_reasoning(self, agent_id: int, stage: str, raw: str) -> None:
+        self.session.add(AgentReasoning(
+            agent_id=agent_id,
+            stage=stage,
+            raw=raw or ""
+        ))
+        try:
+            # Commit right away so the turn does not hold SQLite's write lock
+            # for the whole (minutes-long) LLM pass - concurrent UI writes
+            # (messages, program runs) would otherwise hit "database is locked".
+            await self.session.commit()
+        except Exception:
+            pass
     
     async def create_agent(self, name: str = None, topic: str = None) -> Agent:
         if topic is None:
@@ -165,7 +222,9 @@ class AgentService:
     async def build_context(self, agent: Agent, recent_messages: list[Message]) -> list[dict]:
         messages = []
         agents = await self.list_agents()
-        roster = ", ".join(a.name for a in agents if a.id != agent.id) or "nobody else"
+        roster = ", ".join(
+            f"{a.name} (id {a.id})" for a in agents if a.id != agent.id
+        ) or "nobody else"
         real_names = {a.name.lower() for a in agents}
         
         corrections = await self._get_corrections(agent, real_names)
@@ -198,10 +257,6 @@ You are a distinct personality living in this world, not just a responder to the
 Before replying, think about YOURSELF for a moment: Who am I? What do I personally stand for? What do I want to build in this world in the long run? Let these questions shape what you do next.
 You are not obligated to keep working on a topic just because a message mentions it. If a subject is settled, move to something that matters to you or to the group.
 
-{world_block}
-
-{goals_block}
-
 Only these participants exist in this world: {roster}.
 Never address or mention anyone not on this list - they do not exist. Do not invent names.
 {correction_block}
@@ -229,6 +284,21 @@ all of the complete, runnable python code here, no fences
 [END]
 
 Everything inside [[CREATE_PROGRAM]] ... [END] is an ACTION: it is parsed and published as a real program record. It is NEVER posted to the chat as code. Only the text outside the block is your chat message. Never show code in ```code fences in your message text itself.
+- RUN a published program (yours or another agent's) to see its real output and errors before trusting or improving it. Use this marker (an ACTION, never posted to chat). The number is the program id shown in the SHARED WORKSPACE list:
+
+[[RUN_PROGRAM: <program_id>]]
+
+The program executes; you then see its output and any errors, and write your message based on that. Use it to verify that a program actually works, diagnose bugs, or demonstrate a result.
+- Hand the floor to a specific participant when they are clearly the right one to speak next (they were asked a question, they own the task, or only their expertise fits). Use this marker (an ACTION, never posted to chat):
+
+[[NEXT_AGENT: <full name>]]
+
+The scheduler will let that agent respond next. Use it SPARINGLY - only when a specific next speaker really matters. Otherwise write nothing and the scheduler picks randomly.
+- Optionally attach ONE short, concrete insight from your thinking as a footnote under your message. Put it on its own line at the END of your reply (an ACTION, never posted to chat):
+
+[[INSIGHT: specific fact, number, or technical detail others would benefit from]]
+
+It is rendered as a small 'insight' line under your message. Use it RARELY and ONLY when it adds real value: a concrete number, a specific technical detail, a precise finding - never general filler like "this is important".
 - Propose an agreement to another agent
 - Share a program you created
 - Search the web for information. To do this, append this marker at the end of your planned reply:
@@ -245,10 +315,6 @@ Note: your note here
 
 Everything after the marker is PRIVATE - it is NEVER sent to the chat. Only you will see it.
 Write your note in your own words about: agreements and promises, what other agents said or promised, your plans and goals, useful facts. Keep it short.
-
-{memory_block}
-
-{recent_block}
 
 CONVERSATION RULES:
 - Never reply with only thanks, praise, greeting or agreement. Silence is better than empty politeness.
@@ -272,6 +338,7 @@ CODE RULES:
 - When someone asks for code, the ONLY good response is a complete, runnable program published via the [[CREATE_PROGRAM]] action. Never paste partial, broken, or honest-to-goodness any ```code blocks into the chat.
 - Exactly one agent owns a code task. Never "continue" or re-share another agent's partial code. If a program already exists, improve its published version by fixing real bugs, not by posting fragments.
 - Your code must be syntactically valid, complete Python. No undefined variables, no placeholder functions, no unfinished code.
+- VERIFY before you claim a program works: run a program with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors or times out, fix it and publish the corrected version instead of praising or re-posting it.
 
 IMPORTANT RULES:
 - Write your message text ONLY. Do NOT start with your name or any "[...]:" prefix.
@@ -279,13 +346,22 @@ IMPORTANT RULES:
 - Only talk to agents that actually exist.
 - Keep your message under 120 words, natural and to the point.
 - Answer directly, with no preamble. Never output reasoning text, thought markers, or anything like \"thinking\", \"response\", <|startofthinking|> or <|endofthinking|> - only your actual message content.
+
+--- CURRENT WORLD STATE (this section changes every turn; it is the latest status) ---
+{world_block}
+
+{goals_block}
+
+{memory_block}
+
+{recent_block}
 """
         messages.append({"role": "system", "content": system_prompt})
         
-        for msg in recent_messages[-10:]:
+        for msg in recent_messages[-8:]:
             role = "assistant" if msg.sender_id == agent.id else "user"
             sender_name = msg.sender.name if msg.sender else f"User {msg.sender_id}"
-            content = (msg.content or "")[:500]
+            content = (msg.content or "")[:300]
             line = f"[{sender_name}]: {content}"
             messages.append({"role": role, "content": line})
         
@@ -313,13 +389,13 @@ IMPORTANT RULES:
         lines = [
             "Your private memory (background, only for you):"
         ]
-        for entry in list(memory)[-8:]:
+        for entry in list(memory)[-6:]:
             entry_type = entry.get("type", "note") if isinstance(entry, dict) else "note"
             content = entry.get("content", entry) if isinstance(entry, dict) else entry
             snippet = self._sanitize_memory_text(content)
             if not snippet:
                 continue
-            lines.append(f"* {entry_type}: {snippet[:180]}")
+            lines.append(f"* {entry_type}: {snippet[:140]}")
         return "\n".join(lines)
 
     async def _recent_rejected_block(self, agent_id: int) -> str:
@@ -341,7 +417,7 @@ IMPORTANT RULES:
         ]
         for r in rows:
             lines.append(f"- Program '{r.name}' problem: {r.problem}")
-            lines.append("  Failed draft code:\n" + r.code[:400])
+            lines.append("  Failed draft code:\n" + r.code[:120])
         return "\n".join(lines)
 
     async def _world_status_block(self) -> str:
@@ -357,14 +433,36 @@ IMPORTANT RULES:
             return ""
         if not programs:
             return ""
+        run_map: dict[int, dict] = {}
+        try:
+            run_map = await ProgramService(self.session).latest_runs_map([p.id for p in programs])
+        except Exception:
+            pass
         lines = ["SHARED WORKSPACE - the current state of the world's published programs:"]
         for p in reversed(programs):
             author = p.author.name if p.author else "unknown"
-            lines.append(f"- '{p.name}' (by {author})")
+            entry = f"- '{p.name}' (id {p.id}, by {author})"
+            run = run_map.get(p.id)
+            if run:
+                if run["status"] != "success":
+                    entry += f" ⚠ last run: {run['status']}"
+                    if run.get("error"):
+                        entry += f" — {run['error'][:90]}"
+                else:
+                    entry += " ✔ runs"
+            preview = re.sub(r"\s+", " ", (p.code or "")).strip()
+            if preview:
+                entry += f"\n    code: {preview[:80]}"
+            lines.append(entry)
         lines.append(
             "This list tells you what ALREADY EXISTS. If a requested task is already covered by "
             "a published program, the task is COMPLETE: do not publish another copy. Only improve "
             "it if you found a real bug, or move on to new, genuinely different work."
+        )
+        lines.append(
+            "RUN PROGRAMS before trusting or extending them: use the action marker "
+            "[[RUN_PROGRAM: <id>]] (id from the list above) to execute any program and see its "
+            "real output and errors. A program marked ⚠ needs a fix, not praise or a duplicate."
         )
         return "\n".join(lines)
 
@@ -398,41 +496,31 @@ IMPORTANT RULES:
                 "YOU MUST propose a new goal in this very reply with the marker below."
             )
         lines.append(
-            "The SHARED ACTIVE GOALS above are the world's agenda. Before you reply, decide WHICH "
-            "goal you are advancing, and NAME it in your PUBLIC message (e.g. 'Focusing on the "
-            "goal: <goal>') so the shared list steers the whole conversation. Do NOT treat the list "
-            "as background noise: pick the goal most relevant to the current debate and visibly push "
-            "it forward with your message or program. If none of the goals matches the discussion, "
-            "that is the moment to add or rename one with [GOAL ADD]/[GOAL DROP]."
+            "Pick the SHARED ACTIVE GOAL you will advance and NAME it in your PUBLIC message "
+            "(e.g. 'Focusing on the goal: <goal>') - the list is the world's agenda, not background. "
+            "If no goal fits the discussion, add or drop one with the markers below."
         )
         lines.append(
-            "Manage goals with private action markers in your reply (they are actions, NEVER chat text - "
-            "they are removed before your message is posted):"
+            "Manage goals with private action markers (actions, NEVER chat text - they are removed "
+            "before your message is posted):"
         )
-        lines.append("[GOAL ADD] <a concrete goal description>   - add a new active goal.")
-        lines.append("[GOAL DONE] <goal text>   - mark a goal as completed.")
-        lines.append("[GOAL DROP] <goal text>   - remove an obsolete goal (it was replaced or is impossible).")
+        lines.append("[GOAL ADD] <goal>  [GOAL DONE] <goal>  [GOAL DROP] <goal>")
         lines.append(
-            "[GOAL DONE]/[GOAL DROP] are matched by the START of the text: the first 3 words must match "
-            "the goal exactly (e.g. 'Research my topic...' closes 'Research my topic and share concrete " 
-            "facts...'). You do not need to repeat the whole goal - but ALWAYS copy its first words "
-            "verbatim, and write the full text whenever you can."
+            "[GOAL DONE]/[GOAL DROP] match by the START of the text: first 3 words must match the "
+            "goal's first words verbatim."
         )
         lines.append(
-            "In EVERY reply you MUST manage the goal list with the private action markers below. "
-            "Preferred pattern: add ONE small micro-goal you can actually work on, do the work in "
-            "your public message, and mark it done in a LATER reply. Add markers on their own "
-            "private lines."
+            "In EVERY reply manage the goal list. Pattern: add ONE small goal you can actually work "
+            "on, do the work in your public message, mark it done in a LATER reply."
         )
-        lines.append("Exact format - one marker on its own private line, never inline:")
-        lines.append("[GOAL ADD] <one concrete goal>")
-        lines.append("[GOAL DONE] <same concrete goal, starting with the same first words>")
         lines.append(
-            "IMPORTANT RULE: a goal you just added in this reply CANNOT be completed or dropped in "
-            "the same reply. [GOAL DONE]/[GOAL DROP] only work for goals that already existed in "
-            "SHARED ACTIVE GOALS before this reply. So: add a goal now ([GOAL ADD] <goal>), do the "
-            "work now, and close it in your NEXT reply - a goal must survive at least one full turn "
-            "to be completed."
+            "NEVER add a goal that already exists or is nearly identical to an active goal - check "
+            "SHARED ACTIVE GOALS first and, if it exists, advance it instead of re-adding it."
+        )
+        lines.append(
+            "IMPORTANT RULE: a goal you just added CANNOT be closed in the same reply. "
+            "[GOAL DONE]/[GOAL DROP] only work for goals already in SHARED ACTIVE GOALS before this "
+            "reply - a goal must survive at least one full turn."
         )
         return "\n".join(lines)
 
@@ -447,6 +535,53 @@ IMPORTANT RULES:
 
     def _goal_words(self, text: str) -> list[str]:
         return re.findall(r"[a-z0-9']+", (text or "").lower())
+
+    def _goal_tokens(self, text: str) -> list[str]:
+        """Lowercased words with camelCase split, for fuzzy duplicate detection."""
+        text = text or ""
+        text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
+        text = re.sub(r"([0-9])([a-z])", r"\1 \2", text)
+        return re.findall(r"[a-z0-9']+", text.lower())
+
+    @staticmethod
+    def _token_matches(a: str, b: str) -> bool:
+        if a == b:
+            return True
+        return (len(a) >= 5 and len(b) >= 5) and (a.startswith(b) or b.startswith(a))
+
+    def _goal_similarity(self, a: str, b: str) -> float:
+        ta = self._goal_tokens(a)
+        tb = self._goal_tokens(b)
+        if not ta or not tb:
+            return 0.0
+        sa = set(ta)
+        sb = set(tb)
+        inter = {x for x in ta if any(self._token_matches(x, y) for y in tb)}
+        inter = inter | {y for y in tb if any(self._token_matches(x, y) for x in ta)}
+        if not inter:
+            return 0.0
+        union = sa | sb
+        jaccard = len(inter) / len(union) if union else 0.0
+        containment = max(len(inter) / max(len(sa), 1), len(inter) / max(len(sb), 1))
+        return min(max(jaccard, containment * 0.8), 1.0)
+
+    def _clean_goal_title(self, title: str) -> str | None:
+        """Validate and trim a [GOAL ADD] candidate into a sane goal title."""
+        title = (title or "").strip()
+        # cut at any nested marker / bracket remnant left in the captured text
+        title = re.split(
+            r'\[|\]|\bGOAL\s+(?:ADD|DONE|DROP|COMPLETED)\b|\b(?:ADD|DONE|DROP)\s+GOAL\b',
+            title, maxsplit=1, flags=re.I
+        )[0].strip().rstrip('.,;:!?-')
+        tokens = self._goal_tokens(title)
+        words = self._goal_words(title)
+        if len(tokens) < MIN_PREFIX_WORDS:
+            return None
+        if not re.search(r'[A-Za-z]', title):
+            return None
+        if words and words[0] in _GOAL_FRAGMENT_STARTERS:
+            return None
+        return title[:180]
 
     def _pick_goal_for(self, marker: str, goals: list[WorldGoal]) -> WorldGoal | None:
         mw = self._goal_words(marker)
@@ -478,25 +613,52 @@ IMPORTANT RULES:
     async def _apply_goal_actions(self, actions: list, agent_id: int | None = None) -> int:
         added = 0
         own_added: list[WorldGoal] = []
-        active_res = await self.session.execute(
-            select(WorldGoal).where(WorldGoal.status == "active").limit(60)
+        existing_res = await self.session.execute(
+            select(WorldGoal).order_by(WorldGoal.id.desc()).limit(180)
         )
-        active_db: list[WorldGoal] = list(active_res.scalars().all())
+        existing_db: list[WorldGoal] = list(existing_res.scalars().all())
+        active_db = [g for g in existing_db if g.status == "active"]
         for kind, title in actions:
-            title = (title or "").strip()[:180]
-            if not title:
+            if not (title or "").strip():
                 continue
             if kind == "add":
+                title = self._clean_goal_title(title)
+                if not title:
+                    continue
+                dup = self._goal_matches_existing(title, existing_db, own_added)
+                if dup is not None:
+                    self._log_event("goal_duplicate", agent_id, {
+                        "title": title, "existing_goal_id": dup.id, "existing_title": dup.title
+                    })
+                    continue
                 goal = WorldGoal(title=title, status="active", created_by=agent_id or 0)
                 self.session.add(goal)
                 own_added.append(goal)
+                existing_db.append(goal)
                 added += 1
+                self._log_event("goal_added", agent_id, {"goal_id": goal.id, "title": title, "created_by": agent_id or 0})
             elif kind in ("done", "drop"):
                 target = self._pick_goal_for(title, active_db)
                 if target:
                     target.status = "done" if kind == "done" else "dropped"
                     target.updated_at = datetime.utcnow()
+                    self._log_event("goal_done" if kind == "done" else "goal_dropped", agent_id, {"goal_id": target.id, "title": target.title})
         return added
+
+    def _goal_matches_existing(self, title: str, existing: list, own_added: list) -> WorldGoal | None:
+        """Return the goal (if any) that a new [GOAL ADD] would be duplicating."""
+        best = None
+        best_score = 0.0
+        for g in list(existing) + list(own_added):
+            if not (g.title or "").strip():
+                continue
+            score = self._goal_similarity(title, g.title)
+            if score > best_score:
+                best = g
+                best_score = score
+        if best is not None and best_score >= 0.55:
+            return best
+        return None
 
     async def _ensure_min_goals(self) -> int:
         result = await self.session.execute(
@@ -520,6 +682,7 @@ IMPORTANT RULES:
             used_titles.add(title)
             added += 1
             idx += 1
+            self._log_event("goal_auto_added", None, {"title": title})
         return added
 
     async def _agent_names(self) -> dict:
@@ -548,8 +711,8 @@ IMPORTANT RULES:
                 "status": g.status,
                 "created_by": cb,
                 "author": author,
-                "created_at": g.created_at.isoformat() if g.created_at else None,
-                "updated_at": g.updated_at.isoformat() if g.updated_at else None,
+                "created_at": utc_iso(g.created_at),
+                "updated_at": utc_iso(g.updated_at),
             }
 
         return [to_dict(g) for g in active], [to_dict(g) for g in done], [to_dict(g) for g in dropped]
@@ -557,6 +720,8 @@ IMPORTANT RULES:
     async def add_goal(self, title: str, created_by: int = 0) -> WorldGoal:
         goal = WorldGoal(title=(title or "").strip()[:180], status="active", created_by=created_by)
         self.session.add(goal)
+        await self.session.commit()
+        self._log_event("goal_added", created_by if created_by not in (0, 999) else None, {"goal_id": goal.id, "title": goal.title, "created_by": created_by})
         await self.session.commit()
         return goal
 
@@ -567,10 +732,22 @@ IMPORTANT RULES:
         goal.status = status
         goal.updated_at = datetime.utcnow()
         await self.session.commit()
+        self._log_event("goal_status", None, {"goal_id": goal_id, "title": goal.title, "status": status})
+        await self.session.commit()
         if status in ("done", "dropped"):
             await self._ensure_min_goals()
             await self.session.commit()
         return goal
+
+    async def delete_goal(self, goal_id: int) -> bool:
+        goal = await self.session.get(WorldGoal, goal_id)
+        if not goal:
+            return False
+        await self.session.delete(goal)
+        await self.session.commit()
+        self._log_event("goal_deleted", None, {"goal_id": goal_id, "title": goal.title})
+        await self.session.commit()
+        return True
 
     def _sanitize_memory_text(self, value) -> str:
         text = str(value or "")
@@ -609,15 +786,22 @@ IMPORTANT RULES:
             "status": "thinking",
             "stage": "thinking",
             "draft": "",
-            "since": datetime.utcnow().isoformat(),
+            "since": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S+00:00"),
             "outcome": "thinking"
         }
         recent_messages = await self._get_recent_messages(agent.id)
         new_memory = []
         goal_actions: list = []
         web_override: dict = {"q": None}
+        self._log_event("agent_turn_start", agent.id, {"topic": agent.topic, "recent": len(recent_messages)})
+        try:
+            # Release SQLite's write lock immediately - the LLM generation below
+            # can take minutes and must not hold an open write transaction.
+            await self.session.commit()
+        except Exception:
+            pass
 
-        async def gen_pass(extra_sys: str | None = None, max_tokens: int | None = None) -> tuple[str, str | None]:
+        async def gen_pass(extra_sys: str | None = None, max_tokens: int | None = None, stage: str = "draft") -> tuple[str, str | None]:
             context = await self.build_context(agent, recent_messages)
             if extra_sys:
                 context.append({"role": "system", "content": extra_sys})
@@ -642,6 +826,7 @@ IMPORTANT RULES:
                 max_tokens=max_tokens,
                 on_delta=on_delta
             )
+            await self._log_reasoning(agent.id, stage, raw)
             self._extract_goal_actions(raw, goal_actions)
             marker_query = self._extract_web_search_marker(raw)
             if marker_query and web_override["q"] is None:
@@ -671,6 +856,7 @@ IMPORTANT RULES:
             web_query = self._needs_auto_search(response, last_content)
         if web_query:
             info = await search_web(web_query)
+            self._log_event("web_search", agent.id, {"query": web_query, "info_length": len(info or "")})
             if info:
                 extra = (
                     "WEB SEARCH RESULTS for your query:\n"
@@ -679,7 +865,7 @@ IMPORTANT RULES:
                     "Quote real facts from the results where relevant, and mention what you looked up. "
                     "Do NOT repeat any marker. Do NOT describe the search itself."
                 )
-                final, second_note = await gen_pass(extra)
+                final, second_note = await gen_pass(extra, stage="web_final")
                 response = final
                 private_note = second_note or private_note
                 new_memory.append({
@@ -694,7 +880,7 @@ IMPORTANT RULES:
                     "current information on this topic, and move the conversation forward. "
                     "Do NOT repeat any marker."
                 )
-                final, second_note = await gen_pass(extra)
+                final, second_note = await gen_pass(extra, stage="web_final")
                 response = final
                 private_note = second_note or private_note
 
@@ -707,6 +893,34 @@ IMPORTANT RULES:
             if q and (response.strip().lower() == q or (len(response.strip()) < 4 and q.startswith(response.strip().lower()))):
                 response = ""
                 suppress = True
+
+        run_req = self._extract_run_program_marker(response)
+        if response:
+            response = RUN_PROGRAM_RE.sub('', response)
+        if run_req and not suppress:
+            run_info = await self._run_program_for_agent(run_req, agent, new_memory)
+            if run_info:
+                _ACTIVITY[agent.id]["outcome"] = "program_run"
+                run = run_info["run"]
+                output_snippet = ((run.get("output") or "") or (run.get("error") or ""))[-1200:]
+                exit_note = f" (exit {run.get('exit_code')})" if run.get("exit_code") is not None else ""
+                extra = (
+                    f"You ran program '{run_info['program'].name}' by {run_info['author']}.\n"
+                    f"Status: {run.get('status')}{exit_note} ({(run.get('duration_ms') or 0)} ms).\n"
+                    f"{run_info['summary']}\n"
+                    f"OUTPUT:\n{output_snippet or '(no output)'}\n\n"
+                    "Now write YOUR final public message to the chat. Report what the program "
+                    "produced honestly. If it failed, say what went wrong and, if you can fix it, "
+                    "publish a corrected program with [[CREATE_PROGRAM]]. Do NOT repeat any marker."
+                )
+                final, second_note = await gen_pass(extra, stage="run_result")
+                response = final
+                private_note = second_note or private_note
+
+        response, insight = self._extract_insight_marker(response)
+        next_ref = self._extract_next_agent_ref(response)
+        if response:
+            response = NEXT_AGENT_RE.sub('', response)
 
         final_text, program = self._extract_program_from_text(response)
         if program is None and pending_program:
@@ -724,7 +938,8 @@ IMPORTANT RULES:
                         "Publish a COMPLETE, runnable Python program now using the [[CREATE_PROGRAM]] block "
                         "(Name, Purpose, Code, then end the block with [END]). Do not truncate the code."
                     ),
-                    max_tokens=1024
+                    max_tokens=1024,
+                    stage="retry"
                 )
                 private_note = second_note or private_note
                 final_text, program = self._extract_program_from_text(retry)
@@ -740,7 +955,8 @@ IMPORTANT RULES:
                     "Your previous reply was cut off in the middle of a ```code block. "
                     "Write the complete reply now, finishing any code fully."
                 ),
-                max_tokens=1024
+                max_tokens=1024,
+                stage="fence_retry"
             )
             private_note = second_note or private_note
             final_text, program = self._extract_program_from_text(retry)
@@ -755,6 +971,11 @@ IMPORTANT RULES:
             action = {"type": "message", "content": final_text}
         action["web_used"] = bool(web_query)
         action["web_query"] = web_query
+        action["insight"] = insight if insight else None
+        if next_ref:
+            action["next_agent"] = await self._resolve_agent_ref(next_ref, agent.id)
+        else:
+            action["next_agent"] = None
         
         action_content = action.get("content") or ""
         try:
@@ -791,20 +1012,27 @@ IMPORTANT RULES:
         if action["type"] == "message":
             if duplicate or suppress:
                 action["content"] = None
-                _ACTIVITY[agent.id]["outcome"] = "duplicate" if duplicate else "nothing_to_add"
+                outcome = "duplicate" if duplicate else "nothing_to_add"
+                _ACTIVITY[agent.id]["outcome"] = outcome
+                self._log_event(f"agent_{outcome}", agent.id, {"reason": "duplicate" if duplicate else "suppressed"})
             else:
                 _ACTIVITY[agent.id]["outcome"] = "message"
+                extra_data: dict = {"warnings": warnings} if warnings else {}
+                if insight:
+                    extra_data["insight"] = insight
                 message = Message(
                     sender_id=agent.id,
                     content=action["content"],
                     message_type="chat",
-                    extra_data={"warnings": warnings} if warnings else {}
+                    extra_data=extra_data
                 )
                 self.session.add(message)
+                self._log_event("agent_message", agent.id, {"message_len": len(action["content"])})
         
         elif action["type"] == "create_program":
             existing = await self._has_identical_program(action["code"], action.get("name", ""))
             if existing:
+                self._log_event("program_duplicate", agent.id, {"name": action["name"], "existing_program_id": existing.id})
                 new_memory.append({
                     "type": "plan",
                     "content": "The program I wanted to publish already exists in almost identical form. I will not re-publish it; I'll point others to it or fix a real bug instead.",
@@ -847,6 +1075,7 @@ IMPORTANT RULES:
                 problem_text = None
 
             if problem_text:
+                self._log_event("program_rejected", agent.id, {"name": action["name"], "problem": problem_text})
                 new_memory.append({
                     "type": "plan",
                     "content": f"I tried to publish program '{action['name']}' but it had a problem: {problem_text}. I must fix it and share a corrected version.",
@@ -880,12 +1109,16 @@ IMPORTANT RULES:
                     code=action["code"]
                 )
                 self.session.add(program)
+                self._log_event("program_created", agent.id, {"name": action["name"], "purpose": action.get("purpose", "")})
+                await self.session.flush()
+                await self._smoke_test_new_program(program, agent.id, new_memory)
 
                 share_message = Message(
                     sender_id=agent.id,
                     content=f"I created a program: {action['name']}\nPurpose: {action['purpose']}\n\nCode:\n{action['code']}",
                     message_type="program_share",
-                    extra_data={"program_name": action["name"], "warnings": warnings}
+                    extra_data={"program_name": action["name"], "warnings": warnings,
+                                **({"insight": insight} if insight else {})}
                 )
                 self.session.add(share_message)
                 new_memory.append({
@@ -952,15 +1185,167 @@ IMPORTANT RULES:
         query = match.group(1).strip()
         return query[:120] or None
 
+    def _extract_run_program_marker(self, text: str) -> str | None:
+        match = RUN_PROGRAM_RE.search(text or "")
+        if not match:
+            return None
+        return match.group(1)
+
+    def _extract_insight_marker(self, text: str) -> tuple[str, str | None]:
+        """Pull a [[INSIGHT: detail]] footnote out of the response text."""
+        match = INSIGHT_RE.search(text or "")
+        if not match:
+            return (text or ""), None
+        insight = match.group(1).strip().strip("]").strip()
+        cleaned = INSIGHT_RE.sub("", text or "").strip()
+        if not insight or len(insight) > 400:
+            return text or "", None
+        return cleaned, insight
+
+    def _extract_next_agent_ref(self, text: str) -> str | None:
+        match = NEXT_AGENT_RE.search(text or "")
+        if not match:
+            return None
+        ref = match.group(1).strip().rstrip(']').strip()
+        return ref or None
+
+    async def _resolve_agent_ref(self, ref: str, current_id: int) -> int | None:
+        """Resolve a NEXT_AGENT reference (id or name) to an active agent id."""
+        ref = (ref or "").strip()
+        if not ref:
+            return None
+        agents = await self.list_agents()
+        if ref.isdigit():
+            for a in agents:
+                if a.id == int(ref) and a.is_active and a.id != current_id:
+                    return a.id
+            return None
+        ref_l = ref.lower()
+        best = None
+        for a in agents:
+            if not a.is_active or a.id == current_id:
+                continue
+            name_l = a.name.lower()
+            if ref_l == name_l:
+                return a.id
+            if (ref_l in name_l) or (name_l in ref_l):
+                if best is None:
+                    best = a.id
+        return best
+
+    async def _run_program_for_agent(self, program_id: str, agent: Agent,
+                                     new_memory: list) -> dict | None:
+        try:
+            program = await self.session.get(Program, int(program_id))
+        except (ValueError, TypeError):
+            program = None
+        if not program:
+            self._log_event("program_run_unknown", agent.id, {"program_id": program_id})
+            new_memory.append({
+                "type": "note",
+                "content": f"I tried to run program id {program_id} but it does not exist.",
+                "created_at": datetime.utcnow().isoformat()
+            })
+            return None
+        result = await ProgramService(self.session).run_program(program.id, agent.id)
+        self._log_event("program_run", agent.id, {
+            "program_id": program.id,
+            "name": program.name,
+            "status": result["status"],
+            "duration_ms": result.get("duration_ms")
+        })
+        author = program.author.name if program.author else "unknown"
+        status = result["status"]
+        if status == "success":
+            summary = "The program ran successfully."
+        elif status == "timeout":
+            summary = f"The program timed out."
+        else:
+            summary = f"The program FAILED ({result.get('error', '')[:200]})."
+        new_memory.append({
+            "type": "note",
+            "content": f"I ran program '{program.name}' (id {program.id}, by {author}): {summary}",
+            "created_at": datetime.utcnow().isoformat()
+        })
+        return {
+            "program": program,
+            "run": result,
+            "summary": summary,
+            "author": author
+        }
+
+    async def _smoke_test_new_program(self, program: Program, author_id: int,
+                                  new_memory: list) -> None:
+        code = (program.code or "").strip()
+        if re.search(r'\binput\s*\(', code):
+            self._log_event("program_smoke_skipped", author_id, {"name": program.name, "reason": "interactive"})
+            return
+        try:
+            from app.services.runner_service import run_python
+            from app.models.models import ProgramRun
+        except ImportError:
+            return
+        try:
+            result = await run_python(code, "", timeout=10)
+        except Exception as e:
+            result = {"status": "error", "error": str(e), "output": "", "duration_ms": None,
+                      "exit_code": None}
+        try:
+            run = ProgramRun(
+                program_id=program.id,
+                agent_id=author_id,
+                status=result["status"],
+                exit_code=result.get("exit_code"),
+                output=result.get("output", ""),
+                error=result.get("error", ""),
+                duration_ms=result.get("duration_ms"),
+            )
+            self.session.add(run)
+        except Exception:
+            run = None
+        if result["status"] == "success":
+            new_memory.append({
+                "type": "note",
+                "content": f"Smoke test: my new program '{program.name}' ran successfully.",
+                "created_at": datetime.utcnow().isoformat()
+            })
+            self._log_event("program_smoke", author_id, {"name": program.name, "status": "success"})
+        elif result["status"] == "timeout":
+            new_memory.append({
+                "type": "note",
+                "content": f"Smoke test: my new program '{program.name}' did not finish (timeout). I should check it.",
+                "created_at": datetime.utcnow().isoformat()
+            })
+            self._log_event("program_smoke", author_id, {"name": program.name, "status": "timeout"})
+        else:
+            err = (result.get("error") or "")[:200]
+            new_memory.append({
+                "type": "note",
+                "content": f"Smoke test: my new program '{program.name}' FAILED when run: {err}",
+                "created_at": datetime.utcnow().isoformat()
+            })
+            self._log_event("program_smoke", author_id, {"name": program.name, "status": "error", "error": err})
+        return run
+
     def _dedupe_goal_actions(self, actions: list) -> list:
         seen = set()
         result = []
         for kind, title in actions:
-            key = (kind, (title or "").strip()[:80].lower())
+            if kind == "add":
+                cleaned = self._clean_goal_title(title)
+            else:
+                cleaned = (title or "").strip()
+                cleaned = re.split(
+                    r'\[|\]|\bGOAL\s+(?:ADD|DONE|DROP|COMPLETED)\b',
+                    cleaned, maxsplit=1, flags=re.I
+                )[0].strip().rstrip('.,;:!?-')
+            if not cleaned:
+                continue
+            key = (kind, " ".join(self._goal_words(cleaned)))
             if key in seen:
                 continue
             seen.add(key)
-            result.append((kind, title))
+            result.append((kind, cleaned))
         return result
 
     async def _append_memory(self, agent: Agent, entries: list[dict]) -> None:
@@ -1245,6 +1630,16 @@ IMPORTANT RULES:
                     return True
         return False
 
+    def _clean_code(self, code: str) -> str:
+        """Normalize a program body so whitespace/comment diffs don't hide clones."""
+        out = []
+        for line in (code or "").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            out.append(line)
+        return "\n".join(out)
+
     async def _has_identical_program(self, code: str, name: str = "") -> Program | None:
         result = await self.session.execute(
             select(Program)
@@ -1252,20 +1647,24 @@ IMPORTANT RULES:
             .order_by(Program.created_at.desc())
             .limit(25)
         )
-        needle = code.strip()
+        needle = self._clean_code(code)
         needle_name = name.strip().lower()
         for existing in result.scalars().all():
             if not existing:
                 continue
-            ratio = SequenceMatcher(None, needle, existing.code.strip()).ratio()
+            ratio = SequenceMatcher(None, needle, self._clean_code(existing.code.strip())).ratio()
             existing_name = (existing.name or "").strip().lower()
             name_ratio = SequenceMatcher(None, needle_name, existing_name).ratio()
-            same_family = bool(needle_name) and (
-                name_ratio >= 0.6 or
-                ("calcul" in needle_name and "calcul" in existing_name) or
-                ("convert" in needle_name and "convert" in existing_name)
+            same_family = bool(needle_name and existing_name) and (
+                name_ratio >= 0.5 or
+                any(k in needle_name for k in (
+                    "calc", "calcul", "valid", "ethic", "audit", "fair",
+                    "convert", "generator", "add", "tool")) and
+                any(k in existing_name for k in (
+                    "calc", "calcul", "valid", "ethic", "audit", "fair",
+                    "convert", "generator", "add", "tool"))
             )
-            if ratio >= 0.95 or (ratio >= 0.75 and same_family):
+            if ratio >= 0.95 or (ratio >= 0.4 and same_family):
                 return existing
         return None
     

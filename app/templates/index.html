@@ -91,11 +91,20 @@
             flex-direction: column;
         }
         .chat-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
             padding: 12px 16px;
             background: #12121f;
             border-bottom: 1px solid #1a1a2e;
             font-size: 14px;
             color: #888;
+        }
+        #system-clock {
+            font-size: 12px;
+            color: #666;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
         }
         .chat-messages {
             flex: 1;
@@ -153,6 +162,16 @@
             border-radius: 4px;
             padding: 4px 8px;
             margin-top: 6px;
+        }
+        .message-insight {
+            font-size: 11px;
+            color: #93c5fd;
+            background: #172554;
+            border-left: 2px solid #3b82f6;
+            border-radius: 4px;
+            padding: 4px 8px;
+            margin-top: 6px;
+            white-space: pre-wrap;
         }
         .chat-input {
             padding: 12px 16px;
@@ -380,8 +399,98 @@
         #all-programs {
             margin-top: 20px;
         }
+        .pager-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .pager-row button {
+            padding: 3px 10px;
+            font-size: 12px;
+            cursor: pointer;
+            background: #2a9d8f;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+        }
+        .pager-row button:disabled {
+            background: #555;
+            cursor: default;
+            opacity: 0.5;
+        }
+        .pager-row span {
+            font-size: 12px;
+            color: #999;
+        }
         #goals-panel {
             margin-top: 20px;
+        }
+        #logs-panel {
+            margin-top: 20px;
+        }
+        .logs-tabs {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 8px;
+        }
+        .log-tab {
+            padding: 4px 10px;
+            font-size: 12px;
+            cursor: pointer;
+            background: #2b2b2b;
+            border: 1px solid #444;
+            color: #ccc;
+            border-radius: 4px;
+        }
+        .log-tab.active {
+            background: #2a9d8f;
+            border-color: #2a9d8f;
+            color: #fff;
+        }
+        .log-event-item {
+            padding: 4px 0;
+            font-size: 11px;
+            color: #aaa;
+            border-bottom: 1px solid #262626;
+        }
+        .log-event-item .log-time {
+            color: #666;
+            font-size: 10px;
+        }
+        .log-event-item .log-agent {
+            color: #2a9d8f;
+        }
+        .log-event-item code {
+            color: #c77;
+        }
+        .reasoning-item {
+            margin-bottom: 6px;
+        }
+        .reasoning-head {
+            cursor: pointer;
+            font-size: 11px;
+            color: #2a9d8f;
+            padding: 3px 0;
+            user-select: none;
+        }
+        .reasoning-raw {
+            display: none;
+            background: #141414;
+            border: 1px solid #333;
+            border-radius: 4px;
+            padding: 6px;
+            margin: 4px 0;
+            font-size: 11px;
+            color: #bbb;
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 240px;
+            overflow-y: auto;
+        }
+        .reasoning-item.open .reasoning-raw {
+            display: block;
         }
         .goal-add-row {
             display: flex;
@@ -480,6 +589,65 @@
             color: #666;
             margin-top: 4px;
         }
+        .program-tools {
+            display: flex;
+            gap: 6px;
+            margin-top: 8px;
+        }
+        .program-tools button {
+            background: #1a1a2e;
+            border: 1px solid #2a2a44;
+            color: #bbb;
+            padding: 3px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 11px;
+        }
+        .program-tools button:hover {
+            border-color: #4a9eff;
+        }
+        .program-run-area {
+            display: none;
+            margin-top: 8px;
+        }
+        .run-summary {
+            font-size: 11px;
+            padding: 4px 8px;
+            border-radius: 4px;
+            margin-bottom: 4px;
+        }
+        .run-summary.success { background: #10241a; color: #6fcf97; }
+        .run-summary.error { background: #2a101a; color: #ff7b7b; }
+        .run-summary.timeout, .run-summary.guard { background: #2a1c10; color: #ffc27b; }
+        .run-output {
+            background: #0a0a12;
+            border: 1px solid #1a1a2e;
+            border-radius: 4px;
+            padding: 8px;
+            font-family: Consolas, monospace;
+            font-size: 10px;
+            line-height: 1.4;
+            max-height: 200px;
+            overflow: auto;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .run-error {
+            color: #ff7b7b;
+            font-size: 10px;
+            margin-top: 4px;
+            word-break: break-word;
+        }
+        .run-history {
+            margin-top: 6px;
+            border-top: 1px dashed #1a1a2e;
+            padding-top: 6px;
+            font-size: 10px;
+            color: #888;
+        }
+        .run-history-item {
+            padding: 3px 0;
+        }
         .program-code-details {
             margin-top: 6px;
         }
@@ -523,7 +691,7 @@
         </div>
         
         <div class="panel chat-area">
-            <div class="chat-header" id="chat-header">Global Chat</div>
+            <div class="chat-header" id="chat-header">Global Chat<span id="system-clock"></span></div>
             <div class="chat-messages" id="chat-messages"><div id="chat-spacer"></div></div>
             <div class="chat-input">
                 <input type="text" id="message-input" placeholder="Type a message...">
@@ -559,6 +727,11 @@
             
             <div id="all-programs">
                 <div class="panel-title">Programs <span class="panel-count" id="program-count"></span></div>
+                <div class="pager-row" id="programs-pager" style="display:none">
+                    <button onclick="programPagePrev()" id="programs-prev">← Prev</button>
+                    <span id="programs-page-info"></span>
+                    <button onclick="programPageNext()" id="programs-next">Next →</button>
+                </div>
                 <div id="programs-list"><div class="empty">No programs.</div></div>
             </div>
             
@@ -573,6 +746,16 @@
                     <div class="panel-title" style="margin-top:10px">Completed</div>
                     <div id="goals-done-list"></div>
                 </div>
+            </div>
+            
+            <div id="logs-panel">
+                <div class="panel-title">Activity Log</div>
+                <div class="logs-tabs">
+                    <button id="logs-tab-events" class="log-tab active" onclick="switchLogsTab('events')">Events</button>
+                    <button id="logs-tab-reasoning" class="log-tab" onclick="switchLogsTab('reasoning')">Reasoning</button>
+                </div>
+                <div id="logs-events"><div class="empty">No events.</div></div>
+                <div id="logs-reasoning" style="display:none"><div class="empty">No reasoning logged yet.</div></div>
             </div>
             
             <div id="agent-detail">
@@ -621,6 +804,8 @@
         let schedulerRunning = false;
         let programs = [];
         let lastProgramsKey = '';
+        let programPage = 0;
+        const PROGRAMS_PER_PAGE = 6;
 
         const chatContainer = document.getElementById('chat-messages');
         const chatSpacer = document.getElementById('chat-spacer');
@@ -648,13 +833,37 @@
             const key = programs.length + ':' + (programs.length ? programs[0].id : 0);
             if (key === lastProgramsKey) return;
             lastProgramsKey = key;
+            programPage = 0;
             renderPrograms();
+        }
+
+        function programPagePrev() {
+            if (programPage > 0) { programPage--; renderPrograms(); }
+        }
+        function programPageNext() {
+            const pages = Math.ceil(programs.length / PROGRAMS_PER_PAGE);
+            if (programPage < pages - 1) { programPage++; renderPrograms(); }
         }
 
         function renderPrograms() {
             const list = document.getElementById('programs-list');
-            document.getElementById('program-count').textContent = '(' + programs.length + ')';
-            list.innerHTML = programs.map(p => `
+            const total = programs.length;
+            const pages = Math.max(1, Math.ceil(total / PROGRAMS_PER_PAGE));
+            if (programPage >= pages) programPage = pages - 1;
+            const start = programPage * PROGRAMS_PER_PAGE;
+            const pageItems = programs.slice(start, start + PROGRAMS_PER_PAGE);
+            document.getElementById('program-count').textContent = '(' + total + ')';
+            const pager = document.getElementById('programs-pager');
+            if (pages > 1) {
+                pager.style.display = 'flex';
+                document.getElementById('programs-page-info').textContent =
+                    (start + 1) + '–' + Math.min(start + PROGRAMS_PER_PAGE, total) + ' of ' + total;
+                document.getElementById('programs-prev').disabled = programPage <= 0;
+                document.getElementById('programs-next').disabled = programPage >= pages - 1;
+            } else {
+                pager.style.display = 'none';
+            }
+            list.innerHTML = pageItems.map(p => `
                 <div class="program-card">
                     <div class="program-card-head">
                         <span class="program-name">${escapeHtml(p.name)}</span>
@@ -667,12 +876,134 @@
                         <summary>View code (${String(p.code || '').split('\n').length} lines)</summary>
                         <pre class="program-code">${escapeHtml(p.code || '')}</pre>
                     </details>
+                    <div class="program-tools">
+                        <button onclick="runProgram(${p.id}, this)">▶ Run</button>
+                        <button onclick="toggleProgramRuns(${p.id}, this)">Runs</button>
+                    </div>
+                    <div class="program-run-area" id="run-area-${p.id}"></div>
                 </div>
             `).join('') || '<div class="empty">No programs.</div>';
         }
 
+        async function runProgram(id, btn) {
+            const area = document.getElementById('run-area-' + id);
+            const old = btn.textContent;
+            btn.textContent = 'Running…';
+            btn.disabled = true;
+            const stdin = (prompt('Stdin for the program (optional, empty to run with no input):', '') || '');
+            try {
+                const res = await fetch('/api/programs/' + id + '/run', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({stdin: stdin})
+                });
+                const run = await res.json();
+                area.style.display = 'block';
+                area.innerHTML = renderRun(run);
+            } catch (e) {
+                area.style.display = 'block';
+                area.innerHTML = '<div class="run-summary error">Error running program</div>';
+            } finally {
+                btn.textContent = old;
+                btn.disabled = false;
+            }
+        }
+
+        async function toggleProgramRuns(id, btn) {
+            const area = document.getElementById('run-area-' + id);
+            if (area.style.display === 'block') {
+                area.style.display = 'none';
+                return;
+            }
+            area.style.display = 'block';
+            area.innerHTML = '<div class="run-summary">Loading runs…</div>';
+            try {
+                const res = await fetch('/api/programs/' + id + '/runs?limit=15');
+                const runs = await res.json();
+                area.innerHTML = runs.length
+                    ? runs.reverse().map(r => renderRun(r)).join('<div class="run-history-item">·</div>')
+                    : '<div class="run-summary">No runs yet.</div>';
+            } catch (e) {
+                area.innerHTML = '<div class="run-summary error">Failed to load runs</div>';
+            }
+        }
+
+        function renderRun(run) {
+            const status = run.status || 'error';
+            const cls = 'success' === status ? 'success' : ('error' === status ? 'error' : 'timeout');
+            const who = run.agent ? 'by ' + run.agent : 'manual run';
+            const dur = run.duration_ms != null ? (run.duration_ms + ' ms') : '';
+            const head = status + (run.exit_code != null ? ' (exit ' + run.exit_code + ')' : '') +
+                (dur ? ' · ' + dur : '') + (who ? ' · ' + who : '');
+            return `<div class="run-summary ${escapeHtml(cls)}">${escapeHtml(head)}</div>` +
+                (run.output ? `<pre class="run-output">${escapeHtml(run.output)}</pre>` : '') +
+                (run.error ? `<div class="run-error">${escapeHtml(run.error)}</div>` : '') +
+                (run.created_at ? `<div class="run-history-item">${new Date(run.created_at).toLocaleString()}</div>` : '');
+        }
+
         let goalsData = null;
         let lastGoalsKey = '';
+        let logsTab = 'events';
+        let logsData = [];
+        let lastLogsKey = '';
+        let reasoningData = [];
+        let lastReasoningKey = '';
+
+        function switchLogsTab(tab) {
+            logsTab = tab;
+            document.getElementById('logs-tab-events').classList.toggle('active', tab === 'events');
+            document.getElementById('logs-tab-reasoning').classList.toggle('active', tab === 'reasoning');
+            document.getElementById('logs-events').style.display = tab === 'events' ? '' : 'none';
+            document.getElementById('logs-reasoning').style.display = tab === 'reasoning' ? '' : 'none';
+        }
+
+        function toggleReasoning(id) {
+            document.getElementById('reasoning-' + id).parentElement.classList.toggle('open');
+        }
+
+        async function loadLogs() {
+            try {
+                const res = await fetch('/api/logs?limit=80');
+                logsData = await res.json();
+            } catch {
+                return;
+            }
+            const key = logsData.length + ':' + (logsData.length ? logsData[logsData.length - 1].id : 0);
+            if (key === lastLogsKey) return;
+            lastLogsKey = key;
+            const box = document.getElementById('logs-events');
+            box.innerHTML = logsData.map(e => `
+                <div class="log-event-item">
+                    <span class="log-time">${e.ts ? new Date(e.ts).toLocaleTimeString() : ''}</span>
+                    <span class="log-agent">${escapeHtml(e.agent || 'System')}</span>
+                    <code>${escapeHtml(e.event_type)}</code>
+                    ${Object.keys(e.payload || {}).length ? `<span>${escapeHtml(JSON.stringify(e.payload).slice(0, 140))}</span>` : ''}
+                </div>
+            `).join('') || '<div class="empty">No events.</div>';
+        }
+
+        async function loadReasoning() {
+            try {
+                const res = await fetch('/api/logs/reasoning?limit=40');
+                reasoningData = await res.json();
+            } catch {
+                return;
+            }
+            const key = reasoningData.length + ':' + (reasoningData.length ? reasoningData[reasoningData.length - 1].id : 0);
+            if (key === lastReasoningKey) return;
+            lastReasoningKey = key;
+            const box = document.getElementById('logs-reasoning');
+            box.innerHTML = reasoningData.map(r => `
+                <div class="reasoning-item">
+                    <div class="reasoning-head" onclick="toggleReasoning(${r.id})">
+                        ${escapeHtml(r.agent)} · <span style="color:#888">${escapeHtml(r.stage)}</span>
+                        ${r.ts ? ' · <span class="log-time">' + new Date(r.ts).toLocaleTimeString() + '</span>' : ''}
+                        <span style="color:#666">(${String(r.raw || '').length} chars) ▸</span>
+                    </div>
+                    <div class="reasoning-raw" id="reasoning-${r.id}">${escapeHtml(r.raw || '')}</div>
+                </div>
+            `).join('') || '<div class="empty">No reasoning logged yet.</div>';
+        }
 
         async function loadGoals() {
             try {
@@ -712,6 +1043,7 @@
                     <span class="goal-author">${escapeHtml(g.author)}</span>
                     <span class="goal-actions">
                         <button title="Reopen" onclick="goalAction(${g.id},'reopen')">↺</button>
+                        <button title="Delete permanently" onclick="deleteGoal(${g.id})">🗑</button>
                     </span>
                 </div>
             `).join('') || '';
@@ -733,6 +1065,13 @@
 
         async function goalAction(id, action) {
             await fetch(`/api/goals/${id}/${action}`, {method: 'POST'});
+            lastGoalsKey = '';
+            loadGoals();
+        }
+
+        async function deleteGoal(id) {
+            if (!confirm('Delete this completed goal permanently?')) return;
+            await fetch(`/api/goals/${id}`, {method: 'DELETE'});
             lastGoalsKey = '';
             loadGoals();
         }
@@ -929,7 +1268,8 @@
                 </div>
                 <div class="message-content"></div>
                 ${m.message_type !== 'chat' ? `<div class="message-type">[${m.message_type}]</div>` : ''}
-                ${m.extra_data && m.extra_data.warnings && m.extra_data.warnings.length ? `<div class="message-warning">⚠ ${m.extra_data.warnings.join('; ')}</div>` : ''}`;
+                ${m.extra_data && m.extra_data.warnings && m.extra_data.warnings.length ? `<div class="message-warning">⚠ ${m.extra_data.warnings.join('; ')}</div>` : ''}
+                ${m.extra_data && m.extra_data.insight ? `<div class="message-insight">${m.extra_data.insight}</div>` : ''}`;
             div.querySelector('.message-content').textContent = m.content;
             return div;
         }
@@ -1167,12 +1507,24 @@
             });
         });
 
+        function renderClock() {
+            const el = document.getElementById('system-clock');
+            if (!el) return;
+            const now = new Date();
+            el.textContent = now.toLocaleTimeString() + ' ' +
+                (Intl.DateTimeFormat().resolvedOptions().timeZone || '');
+        }
+        renderClock();
+        setInterval(renderClock, 1000);
+
         loadAgents();
         loadMessages();
         loadStats();
         loadModels();
         loadPrograms();
         loadGoals();
+        loadLogs();
+        loadReasoning();
         
         setInterval(() => {
             loadMessages();
@@ -1180,6 +1532,8 @@
             loadPrograms();
             loadAgents();
             loadGoals();
+            loadLogs();
+            loadReasoning();
         }, 5000);
     </script>
 </body>

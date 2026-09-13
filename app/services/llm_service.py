@@ -50,6 +50,7 @@ class LLMService:
                 model_path=str(model_path),
                 n_ctx=settings.n_ctx,
                 n_threads=settings.n_threads,
+                n_batch=settings.n_batch,
                 verbose=False
             )
             logger.info(f"Model loaded from {model_path}")

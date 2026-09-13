@@ -2,7 +2,7 @@ import asyncio
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from app.models.models import Agent, Message
+from app.models.models import Agent, Message, EventLog
 from app.services.agent_service import AgentService, set_agent_idle, set_agent_outcome
 from app.services.chat_service import ChatService
 from app.core.config import settings
@@ -17,6 +17,7 @@ class Scheduler:
         self._running = False
         self._task = None
         self._tick_lock = asyncio.Lock()
+        self._next_queue: list[int] = []
         self._stats = {
             "total_ticks": 0,
             "total_messages": 0,
@@ -38,8 +39,12 @@ class Scheduler:
             return
         
         self._running = True
-        self._stats["start_time"] = datetime.utcnow().isoformat()
+        self._session_factory = session_factory
+        self._stats["start_time"] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S+00:00")
         self._task = asyncio.create_task(self._run_loop(session_factory))
+        async with session_factory() as session:
+            session.add(EventLog(event_type="scheduler_started"))
+            await session.commit()
         logger.info("Scheduler started")
     
     async def stop(self):
@@ -50,6 +55,10 @@ class Scheduler:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        if getattr(self, "_session_factory", None):
+            async with self._session_factory() as session:
+                session.add(EventLog(event_type="scheduler_stopped"))
+                await session.commit()
         logger.info("Scheduler stopped")
     
     async def _run_loop(self, session_factory):
@@ -58,9 +67,19 @@ class Scheduler:
                 async with self._tick_lock:
                     async with session_factory() as session:
                         await self._tick(session)
-                self._stats["total_ticks"] += 1
+                        self._stats["total_ticks"] += 1
+                        session.add(EventLog(event_type="tick", payload={
+                            "messages_total": self._stats["total_messages"]
+                        }))
+                        await session.commit()
             except Exception as e:
                 logger.error(f"Tick error: {e}")
+                try:
+                    async with session_factory() as session:
+                        session.add(EventLog(event_type="tick_error", payload={"error": str(e)}))
+                        await session.commit()
+                except Exception:
+                    pass
             
             await asyncio.sleep(settings.tick_interval)
     
@@ -77,22 +96,75 @@ class Scheduler:
             return
         
         num_to_activate = min(settings.messages_per_tick, len(agents))
-        selected_agents = random.sample(agents, num_to_activate)
+        selected_ids: list[int] = []
+        seen: set[int] = set()
+        consumed_queued: list[int] = []
+        
+        # Hand the floor first to agents that were recommended for the next turn.
+        if self._next_queue:
+            for aid in self._next_queue:
+                if len(selected_ids) >= num_to_activate:
+                    break
+                if aid in seen:
+                    continue
+                candidate = next((a for a in agents if a.id == aid), None)
+                if candidate is None:
+                    continue
+                selected_ids.append(aid)
+                seen.add(aid)
+                consumed_queued.append(aid)
+            self._next_queue = [a for a in self._next_queue if a not in seen]
+        
+        remaining = [a for a in agents if a.id not in seen]
+        chosen = random.sample(remaining, min(num_to_activate - len(selected_ids), len(remaining)))
+        for a in chosen:
+            selected_ids.append(a.id)
+            seen.add(a.id)
+        
+        selected_agents = [a for a in agents if a.id in selected_ids]
+        
+        if self._next_queue:
+            logger.info(f"Next-agent queue: {list(self._next_queue)}; tick selects {selected_ids}")
         
         for agent in selected_agents:
             try:
+                if agent.id in consumed_queued:
+                    session.add(EventLog(
+                        event_type="next_agent_activated",
+                        agent_id=agent.id
+                    ))
                 action = await agent_service.think_and_respond(agent)
                 if action:
                     self._stats["total_messages"] += 1
                     logger.info(f"Agent {agent.name} performed action: {action.get('type', 'unknown')}")
+                    self._apply_next_agent_recommendation(session, agent, action)
             except Exception as e:
                 logger.error(f"Agent {agent.name} error: {e}")
                 set_agent_outcome(agent.id, "error")
             finally:
                 set_agent_idle(agent.id)
     
+    def _apply_next_agent_recommendation(self, session, recommender: Agent, action: dict):
+        target = action.get("next_agent")
+        if not target or not isinstance(target, int):
+            return
+        if target in self._next_queue:
+            return
+        if len(self._next_queue) >= 12:
+            self._next_queue.pop(0)
+        self._next_queue.append(target)
+        session.add(EventLog(
+            event_type="next_agent_suggested",
+            agent_id=recommender.id,
+            payload={"target_agent": str(target), "target_agent_id": target}
+        ))
+    
     async def tick_once(self, session_factory):
         async with self._tick_lock:
             async with session_factory() as session:
                 await self._tick(session)
                 self._stats["total_ticks"] += 1
+                try:
+                    await session.commit()
+                except Exception:
+                    pass
