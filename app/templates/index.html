@@ -754,6 +754,11 @@
                     <button id="logs-tab-events" class="log-tab active" onclick="switchLogsTab('events')">Events</button>
                     <button id="logs-tab-reasoning" class="log-tab" onclick="switchLogsTab('reasoning')">Reasoning</button>
                 </div>
+                <div class="pager-row" id="logs-pager" style="display:none">
+                    <button onclick="logsPagePrev()" id="logs-prev">← Prev</button>
+                    <span id="logs-page-info"></span>
+                    <button onclick="logsPageNext()" id="logs-next">Next →</button>
+                </div>
                 <div id="logs-events"><div class="empty">No events.</div></div>
                 <div id="logs-reasoning" style="display:none"><div class="empty">No reasoning logged yet.</div></div>
             </div>
@@ -805,7 +810,7 @@
         let programs = [];
         let lastProgramsKey = '';
         let programPage = 0;
-        const PROGRAMS_PER_PAGE = 6;
+        const PROGRAMS_PER_PAGE = 5;
 
         const chatContainer = document.getElementById('chat-messages');
         const chatSpacer = document.getElementById('chat-spacer');
@@ -871,7 +876,7 @@
                     </div>
                     <div class="program-author">by ${escapeHtml(p.author_name || ('Agent ' + p.author_id))}</div>
                     <div class="program-purpose">${escapeHtml(p.purpose || '')}</div>
-                    <div class="program-meta">${p.created_at ? new Date(p.created_at).toLocaleString() : ''}</div>
+                    <div class="program-meta">#${p.id} · ${p.created_at ? new Date(p.created_at).toLocaleString() : ''}</div>
                     <details class="program-code-details">
                         <summary>View code (${String(p.code || '').split('\n').length} lines)</summary>
                         <pre class="program-code">${escapeHtml(p.code || '')}</pre>
@@ -948,6 +953,11 @@
         let lastLogsKey = '';
         let reasoningData = [];
         let lastReasoningKey = '';
+        let logPage = 0;
+        let logsTotal = 0;
+        let reasoningPage = 0;
+        let reasoningTotal = 0;
+        const LOG_PER_PAGE = 40;
 
         function switchLogsTab(tab) {
             logsTab = tab;
@@ -955,6 +965,48 @@
             document.getElementById('logs-tab-reasoning').classList.toggle('active', tab === 'reasoning');
             document.getElementById('logs-events').style.display = tab === 'events' ? '' : 'none';
             document.getElementById('logs-reasoning').style.display = tab === 'reasoning' ? '' : 'none';
+            updateLogsPager();
+        }
+
+        function logsPagePrev() {
+            if (logsTab === 'events') {
+                if (logPage > 0) { logPage--; loadLogs(); }
+            } else {
+                if (reasoningPage > 0) { reasoningPage--; loadReasoning(); }
+            }
+        }
+        function logsPageNext() {
+            if (logsTab === 'events') {
+                const pages = Math.max(1, Math.ceil(logsTotal / LOG_PER_PAGE));
+                if (logPage < pages - 1) { logPage++; loadLogs(); }
+            } else {
+                const pages = Math.max(1, Math.ceil(reasoningTotal / LOG_PER_PAGE));
+                if (reasoningPage < pages - 1) { reasoningPage++; loadReasoning(); }
+            }
+        }
+
+        function updateLogsPager() {
+            const pager = document.getElementById('logs-pager');
+            if (!pager) return;
+            const isEvents = logsTab === 'events';
+            const total = isEvents ? logsTotal : reasoningTotal;
+            const page = isEvents ? logPage : reasoningPage;
+            const pages = Math.max(1, Math.ceil(total / LOG_PER_PAGE));
+            if (page >= pages) {
+                if (isEvents) logPage = Math.max(0, pages - 1);
+                else reasoningPage = Math.max(0, pages - 1);
+            }
+            if (pages > 1) {
+                pager.style.display = 'flex';
+                const start = page * LOG_PER_PAGE;
+                document.getElementById('logs-page-info').textContent =
+                    (start + 1) + '–' + Math.min(start + LOG_PER_PAGE, total) + ' of ' + total +
+                    ' · page ' + (page + 1) + '/' + pages;
+                document.getElementById('logs-prev').disabled = page <= 0;
+                document.getElementById('logs-next').disabled = page >= pages - 1;
+            } else {
+                pager.style.display = 'none';
+            }
         }
 
         function toggleReasoning(id) {
@@ -963,13 +1015,14 @@
 
         async function loadLogs() {
             try {
-                const res = await fetch('/api/logs?limit=80');
+                const res = await fetch('/api/logs?limit=' + LOG_PER_PAGE + '&offset=' + (logPage * LOG_PER_PAGE));
                 logsData = await res.json();
+                logsTotal = parseInt(res.headers.get('X-Total-Count') || '0', 10) || 0;
             } catch {
                 return;
             }
-            const key = logsData.length + ':' + (logsData.length ? logsData[logsData.length - 1].id : 0);
-            if (key === lastLogsKey) return;
+            const key = logPage + ':' + LOG_PER_PAGE + ':' + logsTotal + ':' + (logsData.length ? logsData[logsData.length - 1].id : 0);
+            if (key === lastLogsKey) { updateLogsPager(); return; }
             lastLogsKey = key;
             const box = document.getElementById('logs-events');
             box.innerHTML = logsData.map(e => `
@@ -980,17 +1033,19 @@
                     ${Object.keys(e.payload || {}).length ? `<span>${escapeHtml(JSON.stringify(e.payload).slice(0, 140))}</span>` : ''}
                 </div>
             `).join('') || '<div class="empty">No events.</div>';
+            updateLogsPager();
         }
 
         async function loadReasoning() {
             try {
-                const res = await fetch('/api/logs/reasoning?limit=40');
+                const res = await fetch('/api/logs/reasoning?limit=' + LOG_PER_PAGE + '&offset=' + (reasoningPage * LOG_PER_PAGE));
                 reasoningData = await res.json();
+                reasoningTotal = parseInt(res.headers.get('X-Total-Count') || '0', 10) || 0;
             } catch {
                 return;
             }
-            const key = reasoningData.length + ':' + (reasoningData.length ? reasoningData[reasoningData.length - 1].id : 0);
-            if (key === lastReasoningKey) return;
+            const key = reasoningPage + ':' + LOG_PER_PAGE + ':' + reasoningTotal + ':' + (reasoningData.length ? reasoningData[reasoningData.length - 1].id : 0);
+            if (key === lastReasoningKey) { updateLogsPager(); return; }
             lastReasoningKey = key;
             const box = document.getElementById('logs-reasoning');
             box.innerHTML = reasoningData.map(r => `
@@ -1003,6 +1058,7 @@
                     <div class="reasoning-raw" id="reasoning-${r.id}">${escapeHtml(r.raw || '')}</div>
                 </div>
             `).join('') || '<div class="empty">No reasoning logged yet.</div>';
+            updateLogsPager();
         }
 
         async function loadGoals() {
@@ -1111,6 +1167,9 @@
 
         function showAgentDetail() {
             document.getElementById('world-info').style.display = 'none';
+            document.getElementById('all-programs').style.display = 'none';
+            document.getElementById('goals-panel').style.display = 'none';
+            document.getElementById('logs-panel').style.display = 'none';
             document.getElementById('agent-detail').classList.add('active');
             document.getElementById('detail-name').textContent = selectedAgent.name;
             document.getElementById('detail-topic').textContent = selectedAgent.topic;
@@ -1144,6 +1203,9 @@
         function showWorldInfo() {
             stopDetailPoll();
             document.getElementById('world-info').style.display = 'block';
+            document.getElementById('all-programs').style.display = 'block';
+            document.getElementById('goals-panel').style.display = 'block';
+            document.getElementById('logs-panel').style.display = 'block';
             document.getElementById('agent-detail').classList.remove('active');
         }
 
@@ -1267,7 +1329,7 @@
                     <span class="message-time">${new Date(m.created_at).toLocaleTimeString()}</span>
                 </div>
                 <div class="message-content"></div>
-                ${m.message_type !== 'chat' ? `<div class="message-type">[${m.message_type}]</div>` : ''}
+                ${m.message_type !== 'chat' ? `<div class="message-type">[${({program_share:'program', program_edit:'fixed program', program_run:'run'})[m.message_type] || m.message_type}]</div>` : ''}
                 ${m.extra_data && m.extra_data.warnings && m.extra_data.warnings.length ? `<div class="message-warning">⚠ ${m.extra_data.warnings.join('; ')}</div>` : ''}
                 ${m.extra_data && m.extra_data.insight ? `<div class="message-insight">${m.extra_data.insight}</div>` : ''}`;
             div.querySelector('.message-content').textContent = m.content;

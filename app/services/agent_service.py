@@ -37,7 +37,15 @@ GOAL_MARKER_RE = re.compile(
     r')')
 
 RUN_PROGRAM_RE = re.compile(
-    r'\[\[?\s*RUN[_\s]*PROGRAM\s*\]\]?\s*[:—–]?\s*(\d+)',
+    r'\[\[?\s*RUN[_\s]*PROGRAM\s*\]*\s*[:—–]?\s*(\d+)\s*\]*',
+    re.I
+)
+
+# Fix/replace an existing program in place (bumps its version). Accept the
+# natural variants agents invent: [FIX PROGRAM: 21], [[EDIT_PROGRAM 21]],
+# [[UPDATE_PROGRAM: 21]], [[REPAIR PROGRAM 21]], (single or double brackets).
+EDIT_PROGRAM_RE = re.compile(
+    r'\[\[?\s*(?:EDIT|FIX|UPDATE|REPAIR)[_\s]*PROGRAM\s*\]*\s*[:—–]?\s*(\d+)\s*\]*',
     re.I
 )
 
@@ -48,8 +56,10 @@ NEXT_AGENT_RE = re.compile(
 )
 
 # Optional: attach ONE short concrete insight as a footnote under the message.
+# Accept both the canonical [[INSIGHT: detail]] form and markdown bold
+# variants agents invent, e.g. **Insight:** / *Insight:* (colon INSIDE stars).
 INSIGHT_RE = re.compile(
-    r'\[\[?\s*INSIGHT\s*\]*\s*[:—–]\s*([^\n]+)',
+    r'(?:\*\*?\s*INSIGHT\s*[:—–]\s*\*\*?\s*|\[\[?\s*INSIGHT\s*\]*\s*[:—–]\s*)([^\n]+)',
     re.I
 )
 
@@ -289,6 +299,17 @@ Everything inside [[CREATE_PROGRAM]] ... [END] is an ACTION: it is parsed and pu
 [[RUN_PROGRAM: <program_id>]]
 
 The program executes; you then see its output and any errors, and write your message based on that. Use it to verify that a program actually works, diagnose bugs, or demonstrate a result.
+- FIX an existing program that has a real bug or a failed run. Put this marker, then the corrected COMPLETE, runnable code in the same Name/Purpose/Code/[END] block as CREATE_PROGRAM (an ACTION, never posted to chat):
+
+[[EDIT_PROGRAM: <program_id>]]
+Name: short program name
+Purpose: one line about what you fixed or improved
+Code:
+all of the complete, corrected python code here, no fences
+
+[END]
+
+This updates the published program in place and bumps its version. Use it ONLY for a concrete bug or real improvement in an existing program - never to rewrite a working program.
 - Hand the floor to a specific participant when they are clearly the right one to speak next (they were asked a question, they own the task, or only their expertise fits). Use this marker (an ACTION, never posted to chat):
 
 [[NEXT_AGENT: <full name>]]
@@ -336,9 +357,9 @@ CONVERSATION RULES:
 
 CODE RULES:
 - When someone asks for code, the ONLY good response is a complete, runnable program published via the [[CREATE_PROGRAM]] action. Never paste partial, broken, or honest-to-goodness any ```code blocks into the chat.
-- Exactly one agent owns a code task. Never "continue" or re-share another agent's partial code. If a program already exists, improve its published version by fixing real bugs, not by posting fragments.
+- Exactly one agent owns a code task. Never "continue" or re-share another agent's partial code. If a program already exists, improve its published version by fixing real bugs with [[EDIT_PROGRAM: <id>]], not by posting fragments or re-publishing copies.
 - Your code must be syntactically valid, complete Python. No undefined variables, no placeholder functions, no unfinished code.
-- VERIFY before you claim a program works: run a program with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors or times out, fix it and publish the corrected version instead of praising or re-posting it.
+- VERIFY before you claim a program works: run a program with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors or times out, fix it with [[EDIT_PROGRAM: <id>]] and publish the corrected version instead of praising or re-posting it.
 
 IMPORTANT RULES:
 - Write your message text ONLY. Do NOT start with your name or any "[...]:" prefix.
@@ -426,7 +447,7 @@ IMPORTANT RULES:
                 select(Program)
                 .options(selectinload(Program.author))
                 .order_by(Program.created_at.desc())
-                .limit(8)
+                .limit(18)
             )
             programs = list(result.scalars().all())
         except Exception:
@@ -462,7 +483,15 @@ IMPORTANT RULES:
         lines.append(
             "RUN PROGRAMS before trusting or extending them: use the action marker "
             "[[RUN_PROGRAM: <id>]] (id from the list above) to execute any program and see its "
-            "real output and errors. A program marked ⚠ needs a fix, not praise or a duplicate."
+            "real output and errors. A program marked ⚠ needs a fix, not praise or a duplicate: "
+            "fix it in place with [[EDIT_PROGRAM: <id>]] and the corrected code."
+        )
+        lines.append(
+            "SHARED WORKSPACE: programs run together and can import each other by name. "
+            "If a program named e.g. 'FairnessAuditProtocol' exists, then "
+            "`from FairnessAuditProtocol import ...` works in every run. DRY code is "
+            "encouraged: publish shared helpers as their own program and import them. "
+            "Always RUN a program before trusting it."
         )
         return "\n".join(lines)
 
@@ -832,8 +861,10 @@ IMPORTANT RULES:
             if marker_query and web_override["q"] is None:
                 web_override["q"] = marker_query
             public, note = self._split_private(raw)
-            public = self._clean_prefixes(public)
+            # strip goal markers BEFORE _clean_prefixes so [GOAL ADD] titles
+            # (and any similar marker at line start) can't leak into the chat
             public = self._extract_goal_actions(public, [])
+            public = self._clean_prefixes(public)
             return public, note
 
         roll = random.random()
@@ -909,9 +940,10 @@ IMPORTANT RULES:
                     f"Status: {run.get('status')}{exit_note} ({(run.get('duration_ms') or 0)} ms).\n"
                     f"{run_info['summary']}\n"
                     f"OUTPUT:\n{output_snippet or '(no output)'}\n\n"
-                    "Now write YOUR final public message to the chat. Report what the program "
-                    "produced honestly. If it failed, say what went wrong and, if you can fix it, "
-                    "publish a corrected program with [[CREATE_PROGRAM]]. Do NOT repeat any marker."
+                    f"Now write YOUR final public message to the chat. Report what the program "
+                    f"produced honestly. If it failed, say what went wrong and, if you can fix it, "
+                    f"publish a corrected program with [[EDIT_PROGRAM: {run_info['program'].id}]]. "
+                    f"Do NOT repeat any marker."
                 )
                 final, second_note = await gen_pass(extra, stage="run_result")
                 response = final
@@ -919,8 +951,10 @@ IMPORTANT RULES:
 
         response, insight = self._extract_insight_marker(response)
         next_ref = self._extract_next_agent_ref(response)
+        edit_req = self._extract_edit_program_marker(response)
         if response:
             response = NEXT_AGENT_RE.sub('', response)
+            response = EDIT_PROGRAM_RE.sub('', response)
 
         final_text, program = self._extract_program_from_text(response)
         if program is None and pending_program:
@@ -932,11 +966,18 @@ IMPORTANT RULES:
                 problem = self._code_problem(program["code"])
                 if problem is None:
                     break
+                retry_hint = (
+                    f"Publish the corrected COMPLETE, runnable Python program now using the "
+                    f"[[EDIT_PROGRAM: {edit_req}]] block (Name, Purpose, Code, then end the block with [END]). "
+                    f"Do not truncate the code."
+                    if edit_req else
+                    "Publish a COMPLETE, runnable Python program now using the [[CREATE_PROGRAM]] block "
+                    "(Name, Purpose, Code, then end the block with [END]). Do not truncate the code."
+                )
                 retry, second_note = await gen_pass(
                     (
                         f"Your previous draft was rejected: {problem}. "
-                        "Publish a COMPLETE, runnable Python program now using the [[CREATE_PROGRAM]] block "
-                        "(Name, Purpose, Code, then end the block with [END]). Do not truncate the code."
+                        f"{retry_hint}"
                     ),
                     max_tokens=1024,
                     stage="retry"
@@ -962,7 +1003,10 @@ IMPORTANT RULES:
             final_text, program = self._extract_program_from_text(retry)
 
         if program:
-            action = program
+            if edit_req:
+                action = {**program, "type": "edit_program", "edit_id": int(edit_req)}
+            else:
+                action = program
         else:
             final_text = (final_text or "").strip()
             if not final_text:
@@ -971,6 +1015,19 @@ IMPORTANT RULES:
             action = {"type": "message", "content": final_text}
         action["web_used"] = bool(web_query)
         action["web_query"] = web_query
+        try:
+            self._log_event(
+                "agent_action",
+                agent.id,
+                {
+                    "type": action.get("type"),
+                    "edit_id": action.get("edit_id"),
+                    "program_name": action.get("name"),
+                    "edit_req_raw": edit_req,
+                },
+            )
+        except Exception:
+            pass
         action["insight"] = insight if insight else None
         if next_ref:
             action["next_agent"] = await self._resolve_agent_ref(next_ref, agent.id)
@@ -1128,6 +1185,91 @@ IMPORTANT RULES:
                 })
                 _ACTIVITY[agent.id]["outcome"] = "program"
         
+        elif action["type"] == "edit_program":
+            edit_id = action.get("edit_id")
+            try:
+                edit_id = int(edit_id)
+            except (TypeError, ValueError):
+                edit_id = None
+            target = await ProgramService(self.session).get_program(edit_id) if edit_id else None
+            if not target:
+                self._log_event("program_edit_unknown", agent.id, {"edit_id": edit_id})
+                unknown_message = Message(
+                    sender_id=agent.id,
+                    content=(
+                        f"I tried to edit program {edit_id}, but no program with that id exists. "
+                        f"I'll point to it by clicking a Run, or fix the correct one instead."
+                    ),
+                    message_type="chat",
+                    extra_data={"warnings": warnings} if warnings else {}
+                )
+                self.session.add(unknown_message)
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I tried to edit program id {edit_id} but it does not exist.",
+                    "created_at": datetime.utcnow().isoformat()
+                })
+                _ACTIVITY[agent.id]["outcome"] = "nothing_to_add"
+            else:
+                try:
+                    compile(action["code"], "<program>", "exec")
+                    code_error = None
+                except SyntaxError as e:
+                    code_error = f"{e.msg} (line {e.lineno})" if e.lineno else e.msg
+                draft_problem = action.get("_problem")
+                problem_text = code_error or draft_problem
+
+                if problem_text:
+                    self._log_event("program_edit_rejected", agent.id, {
+                        "name": action["name"], "problem": problem_text
+                    })
+                    reject_message = Message(
+                        sender_id=agent.id,
+                        content=(
+                            f"I tried to fix program '{target.name}' (id {target.id}), but my corrected code still had a "
+                            f"problem: {problem_text}. I'll fix it and share the corrected version right away."
+                        ),
+                        message_type="chat",
+                        extra_data={"warnings": warnings, "rejected_problem": problem_text} if warnings else {"rejected_problem": problem_text}
+                    )
+                    self.session.add(reject_message)
+                    _ACTIVITY[agent.id]["outcome"] = "program_rejected"
+                else:
+                    updated = await ProgramService(self.session).update_program(
+                        target.id,
+                        editor_id=agent.id,
+                        code=action["code"],
+                        name=action.get("name"),
+                        purpose=action.get("purpose")
+                    )
+                    if updated is None:
+                        _ACTIVITY[agent.id]["outcome"] = "nothing_to_add"
+                    else:
+                        self._log_event("program_edited", agent.id, {
+                            "program_id": updated.id, "name": updated.name, "version": updated.version
+                        })
+                        await self.session.flush()
+                        await self._smoke_test_new_program(updated, agent.id, new_memory)
+                        edit_message = Message(
+                            sender_id=agent.id,
+                            content=(
+                                f"I fixed the program: {updated.name} (id {updated.id}, v{updated.version})\n"
+                                f"Problem fixed / improvements:\n{action.get('purpose') or 'fixed a bug'}\n\n"
+                                f"Corrected code:\n{action['code']}"
+                            ),
+                            message_type="program_edit",
+                            extra_data={"program_name": updated.name, "program_id": updated.id, "version": updated.version,
+                                        "warnings": warnings,
+                                        **({"insight": insight} if insight else {})}
+                        )
+                        self.session.add(edit_message)
+                        new_memory.append({
+                            "type": "plan",
+                            "content": f"I fixed program '{updated.name}' (id {updated.id}, now v{updated.version}).",
+                            "created_at": datetime.utcnow().isoformat()
+                        })
+                        _ACTIVITY[agent.id]["outcome"] = "program_edited"
+        
         agent.last_active = datetime.utcnow()
         await self._append_memory(agent, new_memory)
         await self._apply_goal_actions(self._dedupe_goal_actions(goal_actions), agent.id)
@@ -1187,6 +1329,12 @@ IMPORTANT RULES:
 
     def _extract_run_program_marker(self, text: str) -> str | None:
         match = RUN_PROGRAM_RE.search(text or "")
+        if not match:
+            return None
+        return match.group(1)
+
+    def _extract_edit_program_marker(self, text: str) -> str | None:
+        match = EDIT_PROGRAM_RE.search(text or "")
         if not match:
             return None
         return match.group(1)
@@ -1286,7 +1434,8 @@ IMPORTANT RULES:
         except ImportError:
             return
         try:
-            result = await run_python(code, "", timeout=10)
+            modules = await ProgramService(self.session).installed_modules()
+            result = await run_python(code, "", timeout=10, modules=modules)
         except Exception as e:
             result = {"status": "error", "error": str(e), "output": "", "duration_ms": None,
                       "exit_code": None}
@@ -1440,7 +1589,12 @@ IMPORTANT RULES:
     def _clean_prefixes(self, response: str) -> str:
         text = response.strip()
         patterns = [
-            re.compile(r'^\[([^\]]+)\]:?\s*'),
+            # Exempt action markers ([GOAL ADD], [[RUN_PROGRAM: 5]], [[EDIT_PROGRAM: 7]],
+            # [[INSIGHT: ...]], [[NEXT AGENT ...]], [[CREATE_PROGRAM]]) from prefix-
+            # stripping. The keyword may sit after an extra '[' (double brackets) and is
+            # often followed by '_' (RUN_PROGRAM), so match it anywhere inside the
+            # brackets with a permissive suffix instead of a plain \b.
+            re.compile(r'^\[(?![^\]]*?(?:GOAL|RUN|EDIT|FIX|UPDATE|REPAIR|INSIGHT|NEXT|CREATE)(?:[_:\s\]\[-]|$))([^\]]+)\]:?\s*'),
             re.compile(r'^(Agent[_ ]?\d+):\s*'),
             re.compile(r'^([A-Z][a-z]+(?: [A-Z][a-z]+)?):\s*'),
         ]

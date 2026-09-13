@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_session
 from app.services.agent_service import AgentService, set_agent_idle, set_agent_outcome, agent_activity
@@ -58,11 +58,21 @@ class RunProgramRequest(BaseModel):
 
 
 @router.get("/logs")
-async def list_logs(limit: int = 100, session: AsyncSession = Depends(get_session)):
-    from sqlalchemy import select
+async def list_logs(
+    limit: int = 100,
+    offset: int = 0,
+    session: AsyncSession = Depends(get_session),
+    response: Response = None,
+):
+    from sqlalchemy import func, select
     from app.models.models import EventLog
     limit = max(1, min(limit, 500))
-    result = await session.execute(select(EventLog).order_by(EventLog.id.desc()).limit(limit))
+    offset = max(0, offset)
+    total = (await session.execute(select(func.count(EventLog.id)))).scalar_one()
+    response.headers["X-Total-Count"] = str(total)
+    result = await session.execute(
+        select(EventLog).order_by(EventLog.id.desc()).offset(offset).limit(limit)
+    )
     rows = list(result.scalars().all())[::-1]
     names = await AgentService(session)._agent_names()
     return [{
@@ -76,12 +86,24 @@ async def list_logs(limit: int = 100, session: AsyncSession = Depends(get_sessio
 
 
 @router.get("/logs/reasoning")
-async def list_reasoning(limit: int = 30, agent_id: int | None = None, session: AsyncSession = Depends(get_session)):
-    from sqlalchemy import select
+async def list_reasoning(
+    limit: int = 30,
+    offset: int = 0,
+    agent_id: int | None = None,
+    session: AsyncSession = Depends(get_session),
+    response: Response = None,
+):
+    from sqlalchemy import func, select
     from sqlalchemy.orm import selectinload
     from app.models.models import AgentReasoning
     limit = max(1, min(limit, 300))
-    q = select(AgentReasoning).order_by(AgentReasoning.id.desc()).limit(limit)
+    offset = max(0, offset)
+    total_q = select(func.count(AgentReasoning.id))
+    if agent_id:
+        total_q = total_q.where(AgentReasoning.agent_id == agent_id)
+    total = (await session.execute(total_q)).scalar_one()
+    response.headers["X-Total-Count"] = str(total)
+    q = select(AgentReasoning).order_by(AgentReasoning.id.desc()).offset(offset).limit(limit)
     if agent_id:
         q = q.where(AgentReasoning.agent_id == agent_id)
     result = await session.execute(q.options(selectinload(AgentReasoning.agent)))

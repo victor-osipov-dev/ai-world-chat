@@ -2,7 +2,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from sqlalchemy.orm import selectinload
 from app.models.models import Program, Agent, ProgramRun
-from app.services.runner_service import run_python
+from app.services.runner_service import run_python, sanitize_module_name
 from app.core.utils import utc_iso
 import logging
 
@@ -31,6 +31,26 @@ class ProgramService:
     async def get_program(self, program_id: int) -> Program | None:
         result = await self.session.execute(select(Program).where(Program.id == program_id))
         return result.scalar_one_or_none()
+
+    async def update_program(self, program_id: int, editor_id: int, code: str,
+                             name: str | None = None, purpose: str | None = None) -> Program | None:
+        """Apply a fix/enhancement to an existing program in place (bumps version)."""
+        program = await self.get_program(program_id)
+        if not program:
+            return None
+        program.code = code.strip()
+        if name:
+            program.name = name[:100]
+        if purpose:
+            program.purpose = purpose
+        program.version = (program.version or 1) + 1
+        try:
+            await self.session.commit()
+        except Exception:
+            raise
+        await self.session.refresh(program)
+        logger.info(f"Program '{program.name}' (id {program.id}) updated by agent {editor_id} to v{program.version}")
+        return program
     
     async def list_programs(self, limit: int = 50) -> list[dict]:
         result = await self.session.execute(
@@ -101,12 +121,32 @@ class ProgramService:
             "created_at": utc_iso(run.created_at)
         }
 
+    async def installed_modules(self, exclude_program_id: int | None = None) -> dict[str, str]:
+        """Return {module_name: source} for all published programs, newest first.
+
+        Latest program/version wins on name conflicts. Used by the runner so
+        programs can import each other by name in the shared workspace.
+        """
+        result = await self.session.execute(
+            select(Program)
+            .order_by(desc(Program.id))
+        )
+        modules: dict[str, str] = {}
+        for p in result.scalars().all():
+            if p.id == exclude_program_id:
+                continue
+            safe = sanitize_module_name(p.name)
+            if safe and safe not in modules:
+                modules[safe] = p.code or ""
+        return modules
+
     async def run_program(self, program_id: int, agent_id: int | None = None,
                           stdin: str = "", timeout: int = 20) -> dict | None:
         program = await self.get_program(program_id)
         if not program:
             return None
-        result = await run_python(program.code, stdin or "", timeout=timeout)
+        modules = await self.installed_modules()
+        result = await run_python(program.code, stdin or "", timeout=timeout, modules=modules)
         run = ProgramRun(
             program_id=program.id,
             agent_id=agent_id,

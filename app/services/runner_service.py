@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -31,9 +32,33 @@ _PRELUDE = (
     "from itertools import product, permutations, combinations\n"
 )
 
+# Module names we must not shadow with user programs, because the prelude and
+# programs rely on the stdlib implementations of these.
+_STDLIB_SHIELD = {
+    "builtins", "sys", "os", "json", "re", "time", "datetime", "math",
+    "random", "statistics", "collections", "itertools", "io", "shutil",
+    "subprocess", "pathlib", "typing", "functools", "asyncio", "string",
+}
 
-async def run_python(code: str, stdin: str = "", timeout: int = 20) -> dict:
+
+def sanitize_module_name(name: str) -> str:
+    """Turn a program name into a safe importable module name."""
+    clean = re.sub(r"[^\w]", "_", (name or "").strip())
+    clean = re.sub(r"_+", "_", clean).strip("_")
+    if not clean:
+        return ""
+    if clean[0].isdigit():
+        clean = "mod_" + clean
+    return clean
+
+
+async def run_python(code: str, stdin: str = "", timeout: int = 20,
+                     modules: dict[str, str] | None = None) -> dict:
     """Execute Python code in an isolated temp directory.
+
+    `modules` maps module names -> source code. Each is written into the temp
+    directory as <name>.py (with the prelude prepended) so programs can import
+    one another, e.g. `from FairnessAuditProtocol import log_fairness_check`.
 
     Returns:
         {
@@ -57,6 +82,17 @@ async def run_python(code: str, stdin: str = "", timeout: int = 20) -> dict:
     tmp = tempfile.mkdtemp(prefix="world_run_")
     script = os.path.join(tmp, "main.py")
     try:
+        if modules:
+            written: set[str] = set()
+            for mod_name, mod_code in (modules or {}).items():
+                safe = sanitize_module_name(mod_name)
+                if not safe or safe in written or safe in _STDLIB_SHIELD:
+                    continue
+                written.add(safe)
+                with open(os.path.join(tmp, safe + ".py"), "w", encoding="utf-8") as f:
+                    f.write(_PRELUDE)
+                    f.write("\n")
+                    f.write((mod_code or "").strip())
         with open(script, "w", encoding="utf-8") as f:
             f.write(_PRELUDE)
             f.write("\n")
