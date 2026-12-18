@@ -50,7 +50,7 @@ def test_every_parameter_has_unit_source_and_group():
                 assert param.value >= 0, f"{key} must be non-negative"
     groups = by_group()
     for expected in ("physiology", "activity", "food", "health", "demography",
-                     "travel", "android", "world"):
+                     "travel", "world"):
         assert expected in groups, f"missing group {expected}"
     assert {p["key"] for p in all_parameters()} == set(PARAMETERS)
 
@@ -92,13 +92,6 @@ def test_scenario_defaults_are_derived_from_parameters(tmp_path):
                        - get("demography.fertility_births_per_woman_year") / 365) < 1e-9
             assert abs(defaults["demography.infant_mortality"]
                        - get("demography.infant_mortality_per_year") / 365) < 1e-6
-            assert defaults["androids.labor_equivalent"] == get("android.labor_equivalent")
-            assert defaults["androids.energy_per_work_hour"] == round(
-                get("android.work_power_kw") / get("android.battery_kwh") * 100.0, 3
-            )
-            assert defaults["androids.recharge_per_hour"] == round(
-                get("android.recharge_power_kw") / get("android.battery_kwh") * 100.0, 3
-            )
         finally:
             await s.close()
             await engine.dispose()

@@ -4,9 +4,9 @@
    separate physical units (#1, #2) with independent condition/wear counters.
 2. Breaks unit #1 by real wear; plans and executes a bloom smelt using remaining
    unit #2 without scheduling a repair task.
-3. Breaks unit #2; plans a second smelt, observes the automatic repair task for
-   broken unit #1 (spare parts via ledger) and executes repair + smelt. Unit #2
-   stays broken; no duplicate equipment unit is minted.
+3. Breaks unit #2; plans a second smelt, observes the automatic batched repair
+   task for both broken units #1 and #2 (spare parts via ledger) and executes
+   repair + smelt. No duplicate equipment unit is minted.
 4. Reports the expanded tracked-equipment catalog (industrial machinery and
    steel hand tools) with registered wear classes and overhaul recipes.
 
@@ -245,8 +245,17 @@ async def run_demo() -> dict:
                 "repair_target_unit": (
                     (repair_node or {}).get("extra_data", {}).get("unit_index")
                 ),
+                "repair_target_units": (
+                    (repair_node or {}).get("extra_data", {}).get("unit_indices")
+                ),
+                "repair_unit_count": (
+                    (repair_node or {}).get("extra_data", {}).get("unit_count")
+                ),
                 "repair_operation_unit": (
                     ((repair_op or {}).get("parameters") or {}).get("unit_index")
+                ),
+                "repair_operation_units": (
+                    ((repair_op or {}).get("parameters") or {}).get("unit_indices")
                 ),
                 "repair_elapsed_hours": (
                     ((repair_op or {}).get("parameters") or {}).get("elapsed_minutes", 0) / 60.0
@@ -309,14 +318,15 @@ def write_reports(report: dict) -> None:
         f"repair planned **{f['repair_planned']}**, verified **{f['smelt_verified']}**",
         f"- Units after smelt: {f['units']}",
         "",
-        "## Both units broken, automatic repair of unit #1",
+        "## Both units broken, automatic batched repair of units #1 and #2",
         "",
         f"- Wear use: unit #{s['usage']['unit_index']} "
         f"{s['usage']['condition_before']} → {s['usage']['condition_after']} "
         f"(broken **{s['usage']['broken']}**)",
         f"- Smelt goal #{s['smelt_goal_id']}: feasible **{s['smelt_feasible']}**, "
-        f"repair planned **{s['repair_planned']}** for unit "
-        f"**#{s['repair_target_unit']}** ({s['repair_elapsed_hours']:.1f} h elapsed), "
+        f"repair planned **{s['repair_planned']}** for units "
+        f"**{s.get('repair_target_units') or [s['repair_target_unit']]}** "
+        f"({s['repair_elapsed_hours']:.1f} h elapsed), "
         f"verified **{s['smelt_verified']}**",
         f"- Spare-part consumption transactions: "
         f"**{s['spare_part_consumption_transactions']}**; furnace stock "

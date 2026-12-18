@@ -32,7 +32,6 @@ from app.services.routine_service import RoutineService, FOOD_RESOURCES
 from app.services.contract_service import ContractService
 from app.services.demography_service import DemographyService
 from app.services.market_service import MarketService
-from app.services.android_service import AndroidService
 from app.services.travel_service import TravelService, estimate_travel
 
 logger = logging.getLogger(__name__)
@@ -555,9 +554,6 @@ class WorldService:
         # Market repricing: active news and order-book imbalance move prices.
         market = await MarketService(self.session).advance(end_minute)
 
-        # Android labor: energy-bounded non-human workers, ledger-conserved.
-        android = await AndroidService(self.session).advance(start_minute, end_minute)
-
         # Scheduled production: complete operations whose scheduled end has
         # been reached, applying their ledger effects and settling contracts.
         from app.services.production_service import ProductionService
@@ -579,7 +575,6 @@ class WorldService:
             "defaulted_loans": defaulted_loans,
             "demography": demography,
             "market": market,
-            "androids": android,
             "production": production,
             "production_contracts": production_contracts,
         }

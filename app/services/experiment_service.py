@@ -21,7 +21,6 @@ from app.models.models import (
     Agent, Human, HumanJourney, Account, Agreement, Program, ProgramVersion,
     ProgramRun, WorldEvent, SimulationState, Base,
 )
-from app.services.android_service import AndroidService
 from app.services.ledger_service import LedgerService
 from app.services.market_service import MarketService
 from app.services.routine_service import FOOD_RESOURCES
@@ -212,7 +211,6 @@ class ExperimentService:
             personal_by_agent[row["agent_id"]][row["kind"]] = row["progress"]
         survival_scores = [r["progress"] for r in personal_goal_rows if r["kind"] == "survival"]
         realism_scores = [r["progress"] for r in personal_goal_rows if r["kind"] == "realism"]
-        android_metrics = await AndroidService(self.session).metrics()
 
         humans_by_controller: dict[int, list[Human]] = defaultdict(list)
         for h in humans:
@@ -242,8 +240,6 @@ class ExperimentService:
                 "traveling": sum(1 for hid, j in journeys_by_human.items() if hid in group_ids),
                 "survival_score": personal_by_agent.get(agent.id, {}).get("survival", 0.0),
                 "realism_score": personal_by_agent.get(agent.id, {}).get("realism", 0.0),
-                "androids": android_metrics["by_controller"].get(str(agent.id), {}).get("androids", 0),
-                "android_produced": android_metrics["by_controller"].get(str(agent.id), {}).get("produced", 0.0),
             })
 
         total_humans = len(humans)
@@ -263,7 +259,6 @@ class ExperimentService:
             "demography": demography,
             "family": family,
             "market": await MarketService(self.session).market_metrics(),
-            "androids": android_metrics,
             "controllers": controller_rows,
             "personal_goals": {
                 "total": len(personal_goal_rows),
@@ -384,7 +379,6 @@ async def run_population_experiment(pool_size: int, days: int = 7, agent_count: 
                         **item, source="scenario", sim_minute=state.world_minute,
                         commit=False,
                     )
-            androids_created = await AndroidService(session).ensure_scenario_androids()
             advance = await ws.advance_clock(days * 24 * 60)
             metrics = await ExperimentService(session).metrics()
         duration = time.monotonic() - started
@@ -398,7 +392,6 @@ async def run_population_experiment(pool_size: int, days: int = 7, agent_count: 
                 "scenario": scenario,
                 "scenario_settings": applied_settings,
                 "scripted_news": len(scripted_news),
-                "androids_created": len(androids_created),
                 "settings": settings_snapshot,
             },
             "advance": {
@@ -406,8 +399,6 @@ async def run_population_experiment(pool_size: int, days: int = 7, agent_count: 
                 "births": len((advance.get("demography") or {}).get("births") or []),
                 "deaths": len((advance.get("demography") or {}).get("deaths") or []),
                 "conceptions": len((advance.get("demography") or {}).get("conceptions") or []),
-                "android_produced": (advance.get("androids") or {}).get("produced") or {},
-                "android_worked_hours": (advance.get("androids") or {}).get("worked_hours") or 0.0,
             },
             "seed": seed_info,
             "errors": [],
@@ -425,8 +416,6 @@ def _scenario_snapshot(run: dict) -> dict:
     demography = metrics.get("demography") or {}
     market = metrics.get("market") or {}
     prices = {m.get("resource"): m.get("price") for m in market.get("markets") or []}
-    androids = metrics.get("androids") or {}
-    android_labor = androids.get("labor_market") or {}
     return {
         "alive": population.get("alive"),
         "dead": population.get("dead"),
@@ -449,10 +438,6 @@ def _scenario_snapshot(run: dict) -> dict:
         "price_food": prices.get("food"),
         "price_water": prices.get("water"),
         "price_fish": prices.get("fish"),
-        "androids": androids.get("total"),
-        "effective_workers": android_labor.get("effective_workers"),
-        "android_share": android_labor.get("android_share"),
-        "android_produced": androids.get("total_produced"),
     }
 
 

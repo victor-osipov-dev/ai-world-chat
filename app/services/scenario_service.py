@@ -43,19 +43,6 @@ SCENARIO_DEFAULTS: dict[str, object] = {
     # Markets and news (Stage 11). Prices are emergent from orders/trades, so
     # there is deliberately no "news -> price" knob.
     "market.enabled": True,
-    # Android labor (Stage 12)
-    "androids.enabled": True,
-    "androids.count_per_controller": 0,
-    "androids.max_per_controller": param("android.max_per_controller"),
-    "androids.labor_equivalent": param("android.labor_equivalent"),
-    "androids.work_rate_per_hour": param("android.work_kg_per_hour"),
-    # Energy index is a percentage of the battery: kW draw / battery kWh × 100.
-    "androids.energy_per_work_hour": round(
-        param("android.work_power_kw") / param("android.battery_kwh") * 100.0, 3
-    ),
-    "androids.recharge_per_hour": round(
-        param("android.recharge_power_kw") / param("android.battery_kwh") * 100.0, 3
-    ),
 }
 
 # Lab presets: each is a short human-readable experiment.
@@ -83,10 +70,6 @@ SCENARIO_PRESETS: dict[str, dict] = {
     "market_news": {
         "description": "What if major news reaches the agents? (drought + discovery; no automatic repricing)",
         "changes": {},
-    },
-    "androids": {
-        "description": "What if a community acquires one android? (1 per controller, extremely expensive)",
-        "changes": {"androids.count_per_controller": 1},
     },
 }
 

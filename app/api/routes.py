@@ -8,7 +8,6 @@ from app.services.agreement_service import AgreementService
 from app.services.world_service import WorldService, format_sim_time
 from app.services.personal_goal_service import PersonalGoalService
 from app.services.market_service import MarketService, MarketError
-from app.services.android_service import AndroidService, AndroidError
 from app.services.production_service import ProductionService, ProductionError
 from app.core.task_spec import TaskSpecError
 from app.core.atomic_actions import catalog_summary, expand_action, get_action
@@ -194,12 +193,6 @@ class NewsRequest(BaseModel):
     magnitude: float | None = None
     expires_days: float = 7.0
     agent_id: int | None = None
-
-
-class AndroidRequest(BaseModel):
-    agent_id: int
-    region: str | None = None
-    name: str | None = None
 
 
 class AckEventsRequest(BaseModel):
@@ -764,24 +757,6 @@ async def run_world_scenario(name: str, req: ScenarioRunRequest | None = None,
         "variant": report["variant"],
         "delta": report["delta"],
     }
-
-
-@router.get("/world/androids")
-async def world_androids(session: AsyncSession = Depends(get_session)):
-    """Android workers, energy, production and their share of effective labor."""
-    return await AndroidService(session).metrics()
-
-
-@router.post("/world/androids")
-async def create_world_android(req: AndroidRequest,
-                               session: AsyncSession = Depends(get_session)):
-    """Build one android; its materials are consumed through the ledger."""
-    try:
-        return await AndroidService(session).create_android(
-            req.agent_id, region_code=req.region, name=req.name,
-        )
-    except AndroidError as e:
-        raise HTTPException(400, str(e))
 
 
 @router.get("/world/equipment")

@@ -370,79 +370,6 @@ PARAMETERS: dict[str, Parameter] = {
         "", "travel",
     ),
 
-    # ---------- android hardware ----------
-    "android.battery_kwh": _p(
-        "android.battery_kwh", 2.3, "kWh",
-        "Battery pack of a humanoid robot (Tesla Optimus-class ~2.3 kWh).",
-        "Energy index 100 = a full battery.",
-        "android",
-    ),
-    "android.work_power_kw": _p(
-        "android.work_power_kw", 0.5, "kW",
-        "Average actuator/compute draw while working (~0.5 kW for a humanoid).",
-        "Battery drain per working hour.",
-        "android",
-    ),
-    "android.recharge_power_kw": _p(
-        "android.recharge_power_kw", 1.0, "kW",
-        "Charging power (a 1 kW wall/industrial charger).",
-        "",
-        "android",
-    ),
-    "android.labor_equivalent": _p(
-        "android.labor_equivalent", 0.5, "human-equivalents",
-        "Current humanoids are slower and less dexterous than people and need "
-        "supervision; 0.5 is an optimistic upper bound, not a measurement.",
-        "Androids are NOT super-workers.",
-        "android",
-    ),
-    "android.work_kg_per_hour": _p(
-        "android.work_kg_per_hour", 0.35, "kg/h",
-        "0.5 human-equivalents × 0.7 kg/h human foraging rate.",
-        "", "android",
-    ),
-    "android.max_per_controller": _p(
-        "android.max_per_controller", 1, "androids",
-        "Humanoid robots cost tens to hundreds of thousands of dollars and are "
-        "hand-built in tiny volumes; a community can own at most a few.",
-        "", "android",
-    ),
-    # Bill of materials for one ~70 kg humanoid. Order-of-magnitude estimates
-    # from EV/humanoid teardown analogues; they make an android enormously
-    # expensive relative to a village's production.
-    "android.build_cost.iron": _p(
-        "android.build_cost.iron", 60.0, "kg",
-        "Structural steel/aluminium equivalent for a 70 kg robot frame and joints.",
-        "", "android",
-    ),
-    "android.build_cost.copper": _p(
-        "android.build_cost.copper", 15.0, "kg",
-        "Motors, wiring and power electronics.",
-        "", "android",
-    ),
-    "android.build_cost.cobalt": _p(
-        "android.build_cost.cobalt", 5.0, "kg",
-        "Lithium-ion battery cathode chemistry.",
-        "", "android",
-    ),
-    "android.build_cost.timber": _p(
-        "android.build_cost.timber", 8.0, "kg",
-        "Packaging, jigs and non-metal structural parts.",
-        "", "android",
-    ),
-    "android.build_cost.water": _p(
-        "android.build_cost.water", 200.0, "L",
-        "Manufacturing process water for one unit.",
-        "", "android",
-    ),
-    "android.assembly_human_hours": _p(
-        "android.assembly_human_hours", 1500.0, "h",
-        "Low-volume, hand-built robotics assembly (hundreds to thousands of hours; "
-        "space/robotics manufacturing analogue).",
-        "Explains why androids stay rare even when materials exist.",
-        "android",
-    ),
-
     # ---------- production chains (bootstrap example) ----------
     # All production quantities are expressed as parameters with explicit
     # units and sources. Process definitions reference these keys instead of
@@ -1705,6 +1632,24 @@ EQUIPMENT_WEAR_CLASSES: dict[str, dict] = {
             "use). Low-confidence simulation-scale estimate."
         ),
     },
+    "stone_tool": {
+        "points_per_use": 3.0,
+        "source": (
+            "Hafted stone-axe wear estimate: edge resharpening, re-flaking and "
+            "haft re-binding after roughly 25-30 heavy uses (3 condition points "
+            "per use on the 0-100 index). Low-confidence experimental-"
+            "archaeology estimate, not a measured use-life curve."
+        ),
+    },
+    "wooden_vehicle": {
+        "points_per_use": 2.0,
+        "source": (
+            "Wooden hand-cart wear estimate: wheel/axle pin, strap and bed "
+            "overhaul after roughly 40 loaded trips (2 condition points per "
+            "trip). Low-confidence workshop estimate, not a measured fatigue "
+            "curve."
+        ),
+    },
 }
 
 EQUIPMENT_WEAR_SPECS: dict[str, str] = {
@@ -1726,6 +1671,8 @@ EQUIPMENT_WEAR_SPECS: dict[str, str] = {
     "oil_press": "mechanical_machinery",
     "rivet_hammer": "hand_tool",
     "steel_saw": "hand_tool",
+    "stone_axe": "stone_tool",
+    "hand_cart": "wooden_vehicle",
 }
 
 for _resource, _wear_class in EQUIPMENT_WEAR_SPECS.items():
@@ -1862,6 +1809,58 @@ for _resource, _spec in INDUSTRIAL_REPAIR_SPECS.items():
         f"{_resource} ({_spec['method']}).",
         f"Labour time of {_resource} repair.", "production",
     )
+
+# Stage 28: wear/repair for natural hafted stone tools and built wooden hand
+# carts. All values are explicitly low-confidence simulation-scale estimates.
+for _key, _val, _unit, _source, _desc in (
+    (
+        "production.repair_stone_axe_cobble_kg", 0.5, "kg",
+        "Grinding/pressure-flaking stone for refurbishing one hafted stone-axe "
+        "edge; low-confidence experimental-archaeology estimate.",
+        "Abrasive cobble consumed by stone-axe repair.",
+    ),
+    (
+        "production.repair_stone_axe_cordage_m", 0.25, "m",
+        "Fresh plant-fibre cordage to re-bind one stone-axe haft; low-confidence "
+        "experimental-archaeology estimate.",
+        "Cordage consumed by stone-axe repair.",
+    ),
+    (
+        "production.repair_stone_axe_elapsed_hours", 1.5, "h",
+        "Resharpening/re-flaking, re-binding and drying one stone-axe haft; "
+        "low-confidence simulation-scale estimate.",
+        "Elapsed time for stone-axe repair.",
+    ),
+    (
+        "production.repair_stone_axe_labor_hours", 0.75, "h",
+        "Direct labour to refurbish one hafted stone axe; low-confidence estimate.",
+        "Labour time for stone-axe repair.",
+    ),
+    (
+        "production.repair_hand_cart_timber_m3", 0.005, "m3",
+        "Replacement wheel spokes/bed boards (~3.25 kg at 650 kg/m3) for a wooden "
+        "hand cart; low-confidence workshop estimate.",
+        "Timber input consumed by hand-cart repair.",
+    ),
+    (
+        "production.repair_hand_cart_bloom_iron_kg", 0.35, "kg",
+        "Replacement wrought-iron axle pins and straps for one hand cart; "
+        "low-confidence workshop estimate.",
+        "Bloom iron input consumed by hand-cart repair.",
+    ),
+    (
+        "production.repair_hand_cart_elapsed_hours", 4.0, "h",
+        "Dismantling, fitting new spokes/straps, re-pinning and testing one hand "
+        "cart; low-confidence workshop estimate.",
+        "Elapsed time for hand-cart repair.",
+    ),
+    (
+        "production.repair_hand_cart_labor_hours", 2.0, "h",
+        "Direct labour to overhaul one wooden hand cart; low-confidence estimate.",
+        "Labour time for hand-cart repair.",
+    ),
+):
+    PARAMETERS[_key] = _p(_key, _val, _unit, _source, _desc, "production")
 
 
 # Stage 26: logistics carrying capacity, hand cart vehicle and in-transit/warehouse

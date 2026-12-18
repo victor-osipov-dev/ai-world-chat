@@ -687,6 +687,34 @@ class _Planner:
         target = state.get("repair_unit_index")
         return int(target) if target is not None else 1
 
+    def _repair_unit_indices(self, resource: str) -> list[int]:
+        state = self.ctx.equipment_conditions.get(str(resource)) or {}
+        raw = state.get("repair_unit_indices")
+        if raw:
+            indices = sorted({int(x) for x in raw if int(x) > 0})
+            if indices:
+                return indices
+        return [self._repair_unit_index(resource)]
+
+    def _ensure_logistics_repair_dependency(self, lnode: dict,
+                                            stack: tuple[str, ...]) -> None:
+        constraints = (
+            (lnode.get("specification") or {})
+            .get("task_spec", {})
+            .get("physical_constraints", {})
+        )
+        if (str(constraints.get("vehicle_resource") or "") == "hand_cart"
+                and self._equipment_needs_repair("hand_cart")):
+            repair_key = self._ensure_repair_task(
+                "hand_cart", stack,
+                unit_indices=self._repair_unit_indices("hand_cart"),
+            )
+            self._upsert_edge(
+                lnode["key"], repair_key, "depends_on",
+                "repair:hand_cart", "all", "repair", 1.0, "task",
+                True, {"equipment": "hand_cart"},
+            )
+
     def _ensure_reusable_equipment(self, option, stack: tuple[str, ...]) -> str:
         key = f"product:{option.resource}"
         node = self.nodes.get(key)
@@ -799,6 +827,7 @@ class _Planner:
                     )
                     extra["logistics_key"] = lkey
                     extra["logistics_origin"] = dep["region_id"]
+                    self._ensure_logistics_repair_dependency(lnode, stack)
 
         # Equipment slots with documented OR alternatives.
         for slot in process.equipment:
@@ -825,7 +854,7 @@ class _Planner:
                         if self._equipment_needs_repair(option.resource):
                             repair_key = self._ensure_repair_task(
                                 option.resource, stack,
-                                unit_index=self._repair_unit_index(option.resource),
+                                unit_indices=self._repair_unit_indices(option.resource),
                             )
                             self._upsert_edge(
                                 pnode["key"], repair_key, "depends_on",
@@ -956,6 +985,7 @@ class _Planner:
                             process, dep_snapshot, extra["deposit_required"],
                             logistics_key=lkey,
                         )
+                        self._ensure_logistics_repair_dependency(lnode, stack)
                 self._upsert_edge(
                     lkey, product_node["key"], "transports", "delivery", "all",
                     "logistics", qty,
@@ -1419,17 +1449,34 @@ class _Planner:
 
     # ---------- equipment repair task ----------
     def _ensure_repair_task(self, resource: str, stack: tuple[str, ...],
-                            unit_index: int = 1) -> str:
+                            unit_index: int | None = None,
+                            unit_indices: list[int] | None = None) -> str:
         key = f"repair:{resource}"
         if key in self.nodes:
             return key
-        unit_index = int(unit_index or 1)
+        indices: list[int] = []
+        if unit_indices is not None:
+            indices = sorted({int(x) for x in unit_indices if int(x) > 0})
+        if not indices:
+            indices = [int(unit_index or 1)]
+        unit_index = indices[0]
+        unit_count = len(indices)
         recipe = repair_recipe(resource)
         if recipe is None:
             raise ProductionError(
                 f"No repair recipe registered for equipment '{resource}'"
             )
         restored = float(param("production.equipment_repaired_condition"))
+        scaled_inputs = [
+            {
+                "resource": item["resource"],
+                "amount": round(float(item["amount"]) * unit_count, 6),
+                "unit": item["unit"],
+                "parameter": item.get("parameter"),
+                "per_unit_amount": item["amount"],
+            }
+            for item in recipe["inputs"]
+        ]
         inputs_summary = [
             {
                 "resource": item["resource"],
@@ -1437,7 +1484,7 @@ class _Planner:
                 "unit": item["unit"],
                 "role": "spare_part",
             }
-            for item in recipe["inputs"]
+            for item in scaled_inputs
         ]
         spare_parts = [
             {
@@ -1445,24 +1492,34 @@ class _Planner:
                 "amount": item["amount"],
                 "unit": item["unit"],
             }
-            for item in recipe["inputs"]
+            for item in scaled_inputs
         ]
-        spec = TaskSpec(
-            goal=(
+        unit_list = ", ".join(f"#{idx}" for idx in indices)
+        if unit_count == 1:
+            goal_text = (
                 f"Repair broken {resource} unit #{unit_index} and restore "
                 f"condition to {restored:g}"
-            ),
+            )
+        else:
+            goal_text = (
+                f"Repair {unit_count} broken {resource} units ({unit_list}) in one "
+                f"workshop task and restore condition to {restored:g}"
+            )
+        spec = TaskSpec(
+            goal=goal_text,
             result_requirements={
                 "output_resource": resource,
-                "quantity": 1.0,
+                "quantity": float(unit_count),
                 "unit": "piece",
                 "unit_index": unit_index,
+                "unit_indices": list(indices),
+                "unit_count": unit_count,
                 "restored_condition": restored,
                 "repair_method": recipe["method"],
             },
             inputs=inputs_summary,
             preconditions=[
-                f"{resource} unit #{unit_index} exists in community inventory and is broken",
+                f"{resource} unit(s) {unit_list} exist in community inventory and are broken",
                 "spare parts are delivered at the workshop",
                 "repairer has toolmaking competence",
             ],
@@ -1472,6 +1529,8 @@ class _Planner:
                 "parameters": {
                     "tool_ref": resource,
                     "unit_index": unit_index,
+                    "unit_indices": list(indices),
+                    "unit_count": unit_count,
                     "action_taken": recipe["action_taken"],
                     "spare_parts": spare_parts,
                     "method": recipe["method"],
@@ -1488,16 +1547,22 @@ class _Planner:
             }],
             physical_constraints={
                 "method": recipe["method"],
-                "elapsed_hours": recipe["elapsed_hours"],
-                "labor_hours": recipe["labor_hours"],
+                "elapsed_hours": round(float(recipe["elapsed_hours"]) * unit_count, 6),
+                "labor_hours": round(float(recipe["labor_hours"]) * unit_count, 6),
+                "per_unit_elapsed_hours": float(recipe["elapsed_hours"]),
+                "per_unit_labor_hours": float(recipe["labor_hours"]),
                 "restored_condition": restored,
                 "unit_index": unit_index,
+                "unit_indices": list(indices),
+                "unit_count": unit_count,
             },
             outputs=[{
                 "resource": resource,
-                "quantity": 1.0,
+                "quantity": float(unit_count),
                 "unit": "piece",
                 "unit_index": unit_index,
+                "unit_indices": list(indices),
+                "unit_count": unit_count,
                 "state": "repaired",
                 "condition": restored,
             }],
@@ -1510,21 +1575,27 @@ class _Planner:
         )
         spec.validate_executable()
         self._node(
-            key, kind="repair", label=f"Repair {resource} unit #{unit_index}",
+            key, kind="repair",
+            label=(f"Repair {resource} unit #{unit_index}" if unit_count == 1
+                   else f"Repair {resource} units {unit_list}"),
             resource_type=resource, unit="piece", status="planned",
             specification={
                 "repair_resource": resource,
                 "unit_index": unit_index,
+                "unit_indices": list(indices),
+                "unit_count": unit_count,
                 "recipe": recipe,
                 "task_spec": spec.to_dict(),
             },
             extra_data={
                 "equipment": resource,
                 "unit_index": unit_index,
+                "unit_indices": list(indices),
+                "unit_count": unit_count,
                 "process_id": resource,
             },
         )
-        for item in recipe["inputs"]:
+        for item in scaled_inputs:
             target = self.ensure_product(
                 item["resource"], item["amount"], item["unit"],
                 stack=stack, note=f"repair spare part for {resource}",
@@ -1535,6 +1606,7 @@ class _Planner:
                 {
                     "parameter": item.get("parameter"),
                     "purpose": "equipment_repair",
+                    "units_repaired": unit_count,
                 },
             )
         return key
@@ -1548,14 +1620,23 @@ class _Planner:
             or (node["extra_data"] or {}).get("equipment")
             or ""
         )
-        raw_unit = (
-            (node["specification"] or {}).get("unit_index")
-            or (node["extra_data"] or {}).get("unit_index")
+        raw_indices = (
+            (node["specification"] or {}).get("unit_indices")
+            or (node["extra_data"] or {}).get("unit_indices")
         )
-        if raw_unit is None:
-            raw_unit = (((node["specification"] or {}).get("task_spec") or {})
-                        .get("result_requirements") or {}).get("unit_index")
-        unit_index = int(raw_unit or 1)
+        if raw_indices:
+            unit_indices = sorted({int(x) for x in raw_indices if int(x) > 0})
+        else:
+            raw_unit = (
+                (node["specification"] or {}).get("unit_index")
+                or (node["extra_data"] or {}).get("unit_index")
+            )
+            if raw_unit is None:
+                raw_unit = (((node["specification"] or {}).get("task_spec") or {})
+                            .get("result_requirements") or {}).get("unit_index")
+            unit_indices = [int(raw_unit or 1)]
+        unit_index = unit_indices[0]
+        unit_count = len(unit_indices)
         recipe = repair_recipe(resource)
         if recipe is None:
             node["extra_data"] = {
@@ -1568,15 +1649,19 @@ class _Planner:
         inputs = [
             {
                 "resource": item["resource"],
-                "amount": item["amount"],
+                "amount": round(float(item["amount"]) * unit_count, 6),
                 "unit": item["unit"],
                 "role": "spare_part",
             }
             for item in recipe["inputs"]
         ]
+        elapsed_minutes = round(float(recipe["elapsed_minutes"]) * unit_count, 3)
+        labor_minutes = round(float(recipe["labor_minutes"]) * unit_count, 3)
         params = {
             "tool_ref": resource,
             "unit_index": unit_index,
+            "unit_indices": unit_indices,
+            "unit_count": unit_count,
             "action_taken": recipe["action_taken"],
             "spare_parts": [
                 {"resource": i["resource"], "amount": i["amount"],
@@ -1586,8 +1671,8 @@ class _Planner:
             "method": recipe["method"],
             "maintenance": True,
             "skill": dict(recipe["skill"]),
-            "elapsed_minutes": recipe["elapsed_minutes"],
-            "labor_minutes": recipe["labor_minutes"],
+            "elapsed_minutes": elapsed_minutes,
+            "labor_minutes": labor_minutes,
         }
         missing = validate_operation("maintain_tool", params)
         if missing:
@@ -1611,7 +1696,7 @@ class _Planner:
             "parameters": params,
             "preconditions": preconditions,
             "verification": verification,
-            "duration_minutes": recipe["elapsed_minutes"],
+            "duration_minutes": elapsed_minutes,
             "activity": "crafting",
             "template_kind": "repair",
         }]
@@ -2148,13 +2233,13 @@ class ProductionService:
                 for e in edges_to.get(node.id, []):
                     if e.relation == "transports" and e.selected:
                         visit(nodes_by_id.get(e.source_node_id))
-            elif node.kind == "process":
+            elif node.kind in ("process", "logistics"):
                 for e in edges_from.get(node.id, []):
                     if not e.selected:
                         continue
                     if e.relation in ("requires", "uses", "depends_on"):
                         visit(nodes_by_id.get(e.target_node_id))
-            # research / logistics are leaf tasks
+            # research / repair are leaf tasks
 
         visit(root_node)
         closure_nodes = [n for n in nodes if n.id in closure]
@@ -4074,6 +4159,14 @@ class ProductionService:
                         "equipment_unit_index": int(
                             params.get("unit_index") or 1
                         ),
+                        "equipment_unit_indices": list(
+                            params.get("unit_indices")
+                            or [int(params.get("unit_index") or 1)]
+                        ),
+                        "equipment_unit_count": int(
+                            params.get("unit_count")
+                            or len(params.get("unit_indices") or [1])
+                        ),
                     }
                     input_txs.append(tx.id)
                     input_meta.append({
@@ -4090,6 +4183,10 @@ class ProductionService:
                 actor_human_id=actor.id, goal_id=goal.id, node_id=op.node_id,
                 consumed_inputs=input_meta,
                 unit_index=int(params.get("unit_index") or 1),
+                unit_indices=list(
+                    params.get("unit_indices")
+                    or [int(params.get("unit_index") or 1)]
+                ),
             )
             record["consumption_transactions"] = input_txs
             record["result"] = {
@@ -4280,6 +4377,27 @@ class ProductionService:
             unit = str(params.get("unit") or "unit")
             node = await self.session.get(ProductionNode, op.node_id)
             completed_minute = int(cursor)
+            if str(params.get("vehicle_resource") or "") == "hand_cart":
+                cart_usage = await equipment_svc.apply_use(
+                    goal.controller_agent_id, "hand_cart", completed_minute,
+                    goal_id=goal.id, operation_id=op.id,
+                    process_id="transport_material",
+                )
+                if cart_usage is not None:
+                    record.setdefault("equipment_usage", []).append(cart_usage)
+                    if cart_usage.get("broken"):
+                        op.status = "failed"
+                        unit_bit = f" unit #{cart_usage.get('unit_index')}"
+                        if cart_usage.get("already_broken"):
+                            raise ProductionError(
+                                f"Equipment 'hand_cart'{unit_bit} is broken; "
+                                "repair required before transport_material"
+                            )
+                        raise ProductionError(
+                            f"Equipment 'hand_cart'{unit_bit} broke down during "
+                            f"transport_material (condition "
+                            f"{cart_usage.get('condition_after')}); repair required"
+                        )
             logistics = LogisticsService(self.session)
             shipment = await logistics.get_shipment_for_operation(op.id)
             if shipment is None:

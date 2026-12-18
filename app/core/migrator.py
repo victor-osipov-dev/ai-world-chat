@@ -262,11 +262,25 @@ async def _equipment_per_unit(conn: AsyncConnection) -> None:
         ))
 
 
+async def _drop_androids(conn: AsyncConnection) -> None:
+    """Remove the retired android worker table if an existing DB still has it.
+
+    Android labor was removed from the simulation; ledger transaction history
+    stays intact for audit, only the unused table is dropped.
+    """
+    exists = (await conn.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='androids'"
+    ))).scalar_one_or_none()
+    if exists:
+        await conn.execute(text("DROP TABLE androids"))
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "performance_indexes", _performance_indexes),
     Migration(2, "seed_personal_goals", _seed_personal_goals),
     Migration(3, "family_kinship_columns", _family_kinship_columns),
     Migration(4, "equipment_per_unit", _equipment_per_unit),
+    Migration(5, "drop_androids", _drop_androids),
 )
 
 

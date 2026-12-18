@@ -34,7 +34,7 @@ python run.py
 │   Program Svc   │ Agreement Svc     │
 │   World Svc     │ Ledger Svc        │
 │   Demography    │ Scenario Service  │
-│   Market Svc    │ Android Service   │
+│   Market Svc    │ Event Journal Svc │
 │   Scheduler     │ Production Svc    │
 │   Parameters    │ LLM Service       │
 └─────────────────────────────────────┘
@@ -108,13 +108,11 @@ python run.py
 - `POST /api/world/markets/orders` - Place a limit order (body: `{"agent_id": 1, "human_id": 1, "resource": "water", "side": "sell", "quantity": 1, "limit_price": 1.5}`)
 - `POST /api/world/markets/orders/{id}/cancel` - Cancel an open order and release its escrow (body: `{"agent_id": 1}`)
 - `GET /api/world/news` / `POST /api/world/news` - List or publish news (body: `{"headline": "...", "resource_type": "food", "sentiment": -1, "magnitude": -0.3, "expires_days": 7}`)
-- `GET /api/world/androids` - Android workers, energy/status, production and effective labor share
 - `GET /api/world/equipment` - Per-unit equipment condition (0-100), `unit_index`/`unit_key`, status, wear/use counts, breakdowns, repairs and service timestamps (optional `?controller_agent_id=`)
 - `GET /api/world/events` - Controller event journal with `pending`/`processed`/`all` filter, event type, pagination, pending/processed totals, pending counts by event type and time span (omit `controller_agent_id` for all controllers)
 - `POST /api/world/events/ack` - Acknowledge pending controller events (body: `{"controller_agent_id": 1, "event_ids": [1, 2]}` or `{"up_to_minute": 1200}`; omitted filters acknowledge all pending for that controller)
 - `GET /api/world/logistics` - Carrying capacities, regional warehouses, logistics shipments, in-transit custody balances (optional `?controller_agent_id=&status=&limit=`)
 - `GET /api/world/warehouses` / `GET /api/world/shipments` - Warehouse stock by region or shipment trips with porter, vehicle, departure/arrival and custody state
-- `POST /api/world/androids` - Build one android for a controller (body: `{"agent_id": 1, "region": "omo_kibish"}`); materials are consumed through the ledger
 - `GET /api/world/production/processes` - Scientific process registry with validation and mass balances
 - `GET /api/world/production/processes/{id}` - One process definition with inputs/outputs, limits, sources and mass balance
 - `GET /api/world/production/actions?kind=&detail=coarse|fine` - Atomic operation vocabulary and hybrid-depth expansion
@@ -146,7 +144,8 @@ indexes for hot simulation queries). The migrator ships helpers for harder SQLit
 `add_column_if_missing`, `rename_column_if_exists`, `drop_column_if_exists` and `rebuild_table`
 (recreate a table with a new schema while copying mapped rows, optionally filtered). Migration 4
 (`equipment_per_unit`) rebuilds `equipment_states` into per-unit rows, preserving legacy records as
-unit #1. Each version
+unit #1; migration 5 (`drop_androids`) removes the retired `androids` table from existing databases
+while leaving ledger history intact. Each version
 of a program is an immutable snapshot; the dashboard's **Versions** button lists snapshots,
 shows the unified diff of each change and lets the selected agent sign a version. A signature
 binds the agent to that exact snapshot digest and can be re-verified later
@@ -185,8 +184,8 @@ Scenario knobs are stored in `world_settings` and validated by `ScenarioService`
 (`demography.fertility_multiplier`, `demography.mortality_multiplier`,
 `demography.gestation_days`, ages, health threshold, ...). Presets include
 `baseline`, `birth_rate_minimum` (fertility 0.01), `population_boom`,
-`high_mortality` (10x), `rapid_generations` (30-day gestation lab shortcut),
-`market_news` (news delivered to agents) and `androids` (1 android per controller).
+`high_mortality` (10x), `rapid_generations` (30-day gestation lab shortcut) and
+`market_news` (news delivered to agents).
 
 Compare a scenario against the baseline on identical fresh worlds:
 
@@ -228,28 +227,6 @@ Agents see the headlines in their prompt and trade with the `[[ORDER: ...]]` mar
 active news. A real order moves the quote: for example a buy order for 1 water at
 price 2 moves the water quote from 0.6 to 2.0, and the next match executes at the
 resting order's price.
-
-### Androids
-
-Androids are a separate population of non-human workers (`androids` table): they do
-not eat, drink, age or reproduce and do not count toward the 2-100 human pool. They
-are bounded by energy: working drains it, idle time recharges it, and at zero they
-stop and wake their controller.
-
-Androids are deliberately rare and expensive, like real humanoid robots: one unit
-consumes 60 kg iron, 15 kg copper, 5 kg cobalt, 8 kg timber and 200 L water through
-the ledger (deposit -> factory -> consumption), represents ~1500 human-hours of
-low-volume assembly, and a controller can own at most one. Its 2.3 kWh battery at
-0.5 kW gives a short working day, and its labor equivalent is 0.5 humans, not a
-super-worker. Conservation holds and no `genesis` is created. While working, it
-extracts resources from the deposits of its region and transfers them to the
-controller's humans (or keeps them on its own account if it has none).
-
-The `androids` scenario preset adds one android per controller; metrics report
-working/recharging/depleted counts, energy, total production and a labor-market
-summary (human workers, android equivalent workers, effective workers, android
-share). Example from a 1-day run: effective workers `2 -> 2.5`, android production
-`1.61`, ledger balanced.
 
 Agent markers for the simulation: `[[PLAN: name | plan]]`,
 `[[TIME_PLAN: name | sleep=8, foraging=8, ...]]`, `[[MOVE: name | region]]`,
@@ -377,18 +354,21 @@ inside the services. Values are anchored to real references, for example:
 - demography: 280-day gestation (ACOG), annual mortality/fertility rates converted
   to per-day probabilities (UN WPP, Gompertz);
 - travel: 5 km/h walking for 6 h/day (Tobler's hiking function);
-- android energy: 2.3 kWh battery at 0.5 kW work / 1 kW charging;
 - production task times: field assay 4 h elapsed / 3 h labour, ore moisture 5%,
   assay uncertainty ±2 percentage points (low-confidence estimates), automatic
   recovery limit 2 attempts (simulation policy);
 - equipment reliability: per-unit condition index 0-100 with wear classes
-  `masonry_installation` 2.0, `mechanical_machinery` 1.5 and `hand_tool` 4.0
-  points per production use, breakdown threshold 20/100, repair restores 100 for
-  the repaired unit only; forge-hearth overhaul uses 8 kg clay + 5 kg cobble
-  (8 h elapsed / 3 h labour), bloomery overhaul 35 kg clay + 15 kg cobble
-  (24 h / 8 h), industrial machinery overhaul recipes (clay/cobble/bloom-iron or
+  `masonry_installation` 2.0, `mechanical_machinery` 1.5, `hand_tool` 4.0,
+  `stone_tool` 3.0 and `wooden_vehicle` 2.0 points per use, breakdown threshold
+  20/100, repair restores 100 for the repaired unit(s); forge-hearth overhaul uses
+  8 kg clay + 5 kg cobble (8 h elapsed / 3 h labour), bloomery overhaul 35 kg clay
+  + 15 kg cobble (24 h / 8 h), stone-axe overhaul 0.5 kg cobble + 0.25 m cordage
+  (1.5 h / 0.75 h), hand-cart overhaul 0.005 m3 timber + 0.35 kg bloom iron
+  (4 h / 2 h), industrial machinery overhaul recipes (clay/cobble/bloom-iron or
   steel-sheet spare parts with elapsed/labour times) are all explicitly
   low-confidence simulation-scale estimates, not measured failure curves;
+  when several units of the same equipment are broken, one batched repair task
+  scales spare parts and time by unit count and restores all of them;
 - logistics: porter carrying capacity 25 kg, two-wheel hand-cart payload 100 kg,
   cart construction 0.02 m3 timber (13 kg) + 1.5 kg bloom iron = 14.5 kg
   (8 h elapsed / 4 h labour), all low-confidence estimates with explicit limits.
@@ -659,12 +639,14 @@ Stage 24 tests (`tests/test_stage24.py`, 3 tests; total 91 before Stage 25):
 - `EquipmentState` gained `unit_index` and a unique per-unit index; migration 4
   (`equipment_per_unit`) rebuilds legacy rows as unit #1.
 - `record_produced` creates one row per produced piece; `apply_use` wears the
-  healthiest operational unit; `complete_repair` restores a specific unit only.
-- `TRACKED_EQUIPMENT` now has 18 types: 2 clay/stone installations, 15 built
+  healthiest operational unit; `complete_repair` restores specific unit(s)
+  (Stage 28 adds batched repair of all broken units).
+- `TRACKED_EQUIPMENT` started with 18 types: 2 clay/stone installations, 15 built
   industrial machines and `steel_saw`; all have registered wear classes
   (`masonry_installation` 2.0, `mechanical_machinery` 1.5, `hand_tool` 4.0
   condition points/use) and low-confidence overhaul recipes with spare parts,
-  elapsed/labour hours and methods in `app/core/parameters.py` (397 parameters).
+  elapsed/labour hours and methods in `app/core/parameters.py` (397 parameters
+  at Stage 25; 20 types / 402 parameters after Stage 28).
 - The planner targets `repair:<resource>` at a specific `unit_index`; if another
   unit is still operational, production continues on it without repair.
 - `GET /api/world/equipment` exposes `unit_index`/`unit_key`; the agent prompt
@@ -721,8 +703,8 @@ Stage 26 tests (`tests/test_stage26.py`, 4 tests; total 98):
 - cancelling a goal mid-trip refunds the in-transit cargo to available stock via
   `logistics_refund`, leaves the warehouse untouched and keeps ledger balanced.
 - Demo: `python scripts/run_logistics_demo.py` →
-  `data/experiments/logistics_demo.{json,md}` (404 registered parameters, genesis
-  89 -> 89).
+  `data/experiments/logistics_demo.{json,md}` (402 registered parameters after
+  Stage 28, genesis 89 -> 89).
 
 ## Stage 27: controller event journal, queue summaries and real LLM wake action
 
@@ -776,6 +758,57 @@ Stage 27 tests (`tests/test_stage27.py`, 3 tests; total 101):
   keeps the short-queue prompt unchanged;
 - `PRODUCE`/`DELEGATE` parser validation, rejection of malformed specs,
   canonical and bracket-then-text variants, and `CooperationService` extraction.
+
+## Stage 28: android removal, natural-tool/vehicle wear and batched repairs
+
+- **Androids removed entirely**: `Android` model/table, `AndroidService`, API
+  endpoints (`GET/POST /api/world/androids`), UI panel, `androids.*` parameters
+  and scenario preset, experiment metrics and the Stage 12 test file. Migration 5
+  (`drop_androids`) drops a legacy `androids` table from existing databases while
+  preserving all ledger transactions for audit.
+- **Natural stone axes and hand carts are now per-unit tracked equipment**:
+  - `TRACKED_EQUIPMENT` has 20 types (18 previous + `stone_axe` + `hand_cart`),
+    with wear classes `stone_tool` 3.0 and `wooden_vehicle` 2.0 points/use and
+    low-confidence overhaul recipes:
+    - `stone_axe`: 0.5 kg cobble + 0.25 m cordage, 1.5 h elapsed / 0.75 h labour;
+    - `hand_cart`: 0.005 m3 timber + 0.35 kg bloom iron, 4 h / 2 h.
+  - A produced stone axe (from the real `assemble_stone_axe` chain) becomes unit
+    #1 and wears whenever selected as a reusable woodworking tool; a produced
+    hand cart becomes unit #1 and wears 2 points on every `transport_material`
+    trip using `vehicle_resource=hand_cart`. If the cart breaks mid-trip, the
+    operation recovers through replanning and the replanned logistics goal adds
+    an explicit `repair:hand_cart` dependency with ledgered timber/bloom-iron
+    spare parts before the next trip.
+  - A broken stone axe is automatically repaired before the next woodworking
+    goal; both tools keep their ledger stock and are never duplicated on repair.
+- **Batched multi-unit repair**: `EquipmentService.load_conditions` exposes
+  `repair_unit_indices` for all broken units; the planner creates one
+  `repair:<resource>` task with `unit_indices` and `unit_count`, scales spare
+  part amounts and elapsed/labour time by unit count, consumes total parts
+  through the ledger, and `complete_repair(..., unit_indices=[...])` restores
+  every target unit in one task with per-unit `equipment_repaired` events
+  (`group_unit_indices`). Report closure now follows logistics `depends_on`
+  edges so the repair prerequisite is part of feasibility checks.
+- Parameter registry is **402 parameters** after android removal and new
+  wear/repair entries; the scientific registry remains **55 processes**.
+- Demo: `python scripts/run_per_unit_equipment_demo.py` →
+  `data/experiments/per_unit_equipment_demo.{json,md}` now shows both broken
+  furnaces repaired in one group task (both final states operational, 20 tracked
+  types, 402 parameters, balanced ledger, genesis 89 -> 89).
+
+Stage 28 tests (`tests/test_stage28.py`, 4 tests; total 101):
+- android model/service/API/parameters/scenario removal and migration 5 dropping
+  a legacy `androids` table idempotently;
+- real produced stone axe tracked as unit #1, worn 21 -> 18 and broken, then a
+  woodworking goal plans and executes `repair:stone_axe` (cobble + cordage)
+  before using the repaired axe (condition 97, repair_count 1, use_count 2);
+- real built hand cart tracked as unit #1, worn 100 -> 98 on a 100 kg coal trip,
+  broken, then the next 100 kg logistics goal repairs it via ledgered timber and
+  bloom iron before the trip (condition 98, repair_count 1, use_count 3, one
+  cart stock, balanced ledger);
+- three-unit `stone_axe` group repair: degraded while one unit remains usable,
+  all broken -> one batched `complete_repair(unit_indices=[1,2,3])` restores all
+  units with per-unit repair events and group metadata.
 
 ## Agent Topics
 

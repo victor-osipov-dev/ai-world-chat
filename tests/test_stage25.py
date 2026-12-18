@@ -172,12 +172,25 @@ def test_multiple_units_tracked_and_broken_unit_recovery_uses_each_unit(tmp_path
                 n for n in smelt2["nodes"] if n["key"] == "repair:bloomery_furnace"
             )
             assert repair_node["specification"]["unit_index"] == 1
+            assert repair_node["specification"]["unit_indices"] == [1, 2]
+            assert repair_node["specification"]["unit_count"] == 2
             assert repair_node["extra_data"]["unit_index"] == 1
+            assert repair_node["extra_data"]["unit_indices"] == [1, 2]
             repair_op = next(
                 op for op in smelt2["operations"] if op["action"] == "maintain_tool"
             )
             assert repair_op["parameters"]["tool_ref"] == "bloomery_furnace"
             assert repair_op["parameters"]["unit_index"] == 1
+            assert repair_op["parameters"]["unit_indices"] == [1, 2]
+            assert repair_op["parameters"]["unit_count"] == 2
+            # One batch repair task scales spare parts and time by unit count.
+            repair_inputs = {
+                item["resource"]: item["amount"]
+                for item in repair_op["parameters"]["inputs"]
+            }
+            assert repair_inputs["clay"] == 70.0
+            assert repair_inputs["cobble"] == 30.0
+            assert repair_op["parameters"]["elapsed_minutes"] == 48.0 * 60.0
             sched2 = await svc.schedule_goal(smelt2["id"])
             proc2 = await svc.process_due_operations(
                 sched2["result"]["scheduled_end_minute"], commit=True
@@ -191,9 +204,10 @@ def test_multiple_units_tracked_and_broken_unit_recovery_uses_each_unit(tmp_path
             assert final_units[1]["repair_count"] == 1
             assert final_units[1]["failure_count"] == 1
             assert final_units[1]["use_count"] == 2
-            assert final_units[2]["status"] == "broken"
-            assert final_units[2]["condition"] == 15.0
-            assert final_units[2]["repair_count"] == 0
+            assert final_units[2]["status"] == "operational"
+            assert final_units[2]["condition"] == 100.0
+            assert final_units[2]["repair_count"] == 1
+            assert final_units[2]["use_count"] == 1
             stocks = await svc._stock_map([h.id for h in humans])
             assert abs(stocks.get("bloomery_furnace", 0.0) - 2.0) < 1e-6
 
@@ -217,9 +231,10 @@ def test_industrial_machinery_and_steel_hand_tools_are_tracked_units(tmp_path):
         try:
             expected = set(INDUSTRIAL_EQUIPMENT_SPECS) | {
                 "forge_hearth", "bloomery_furnace", "steel_saw",
+                "stone_axe", "hand_cart",
             }
             assert set(TRACKED_EQUIPMENT) == expected
-            assert len(TRACKED_EQUIPMENT) == 18
+            assert len(TRACKED_EQUIPMENT) == 20
             for resource in sorted(expected):
                 assert is_tracked_equipment(resource), resource
                 recipe = repair_recipe(resource)

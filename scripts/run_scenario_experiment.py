@@ -28,7 +28,7 @@ def _markdown(rows: list[dict]) -> str:
     headers = [
         "scenario", "alive base", "alive variant", "births", "deaths",
         "avg age", "survival", "food price base→variant", "active news",
-        "androids", "effective workers", "android produced", "ledger balanced",
+        "ledger balanced",
     ]
     lines = [
         "# Scenario experiments",
@@ -42,9 +42,7 @@ def _markdown(rows: list[dict]) -> str:
             row["births_variant"], row["deaths_variant"], row["avg_age_variant"],
             row["survival_variant"],
             f"{row['price_food_baseline']}→{row['price_food_variant']}",
-            row["active_news_variant"], row["androids_variant"],
-            row["effective_workers_variant"], row["android_produced_variant"],
-            row["balanced"],
+            row["active_news_variant"], row["balanced"],
         ]) + " |")
     lines.append("")
     lines.append(
@@ -86,9 +84,6 @@ async def _main(args: argparse.Namespace) -> int:
             "price_food_baseline": baseline.get("price_food"),
             "price_food_variant": variant.get("price_food"),
             "active_news_variant": variant.get("active_news"),
-            "androids_variant": variant.get("androids"),
-            "effective_workers_variant": variant.get("effective_workers"),
-            "android_produced_variant": variant.get("android_produced"),
             "balanced": variant["ledger_balanced"] and baseline["ledger_balanced"],
             "delta": report["delta"],
             "duration_seconds": round(

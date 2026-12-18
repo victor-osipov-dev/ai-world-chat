@@ -37,6 +37,8 @@ TRACKED_EQUIPMENT: tuple[str, ...] = (
     "bloomery_furnace",
     *tuple(INDUSTRIAL_EQUIPMENT_SPECS.keys()),
     "steel_saw",
+    "stone_axe",
+    "hand_cart",
 )
 
 REPAIR_RECIPES: dict[str, dict] = {
@@ -70,6 +72,38 @@ REPAIR_RECIPES: dict[str, dict] = {
             "production.repair_bloomery_furnace_* parameters (low confidence)."
         ),
     },
+}
+
+REPAIR_RECIPES["stone_axe"] = {
+    "inputs": (
+        ("cobble", "production.repair_stone_axe_cobble_kg", "kg"),
+        ("cordage", "production.repair_stone_axe_cordage_m", "m"),
+    ),
+    "elapsed_hours_key": "production.repair_stone_axe_elapsed_hours",
+    "labor_hours_key": "production.repair_stone_axe_labor_hours",
+    "action_taken": "Re-grind and pressure-flake the stone-axe edge, re-bind the haft with fresh cordage",
+    "method": "edge_resharpening_and_haft_rebinding",
+    "skill_key": "production.min_toolmaking_skill",
+    "source": (
+        "Simulation-scale hafted stone-axe refurbishment estimate: "
+        "production.repair_stone_axe_* parameters (low confidence)."
+    ),
+}
+
+REPAIR_RECIPES["hand_cart"] = {
+    "inputs": (
+        ("timber", "production.repair_hand_cart_timber_m3", "m3"),
+        ("bloom_iron", "production.repair_hand_cart_bloom_iron_kg", "kg"),
+    ),
+    "elapsed_hours_key": "production.repair_hand_cart_elapsed_hours",
+    "labor_hours_key": "production.repair_hand_cart_labor_hours",
+    "action_taken": "Replace worn wheel spokes, bed boards and axle pins/straps on the hand cart",
+    "method": "cart_axle_strap_and_wheel_refit",
+    "skill_key": "production.min_toolmaking_skill",
+    "source": (
+        "Simulation-scale wooden hand-cart overhaul estimate: "
+        "production.repair_hand_cart_* parameters (low confidence)."
+    ),
 }
 
 for _resource, _spec in INDUSTRIAL_REPAIR_SPECS.items():
@@ -200,6 +234,10 @@ class EquipmentService:
             ]
             unusable = [row for row in units if row not in usable]
             needs_repair = bool(units) and not usable
+            repair_unit_indices = [
+                int(row.unit_index or 1)
+                for row in sorted(unusable, key=lambda r: (int(r.unit_index or 1), r.id))
+            ]
             if needs_repair:
                 target = sorted(unusable, key=lambda r: (int(r.unit_index or 1), r.id))[0]
                 repair_unit_index = int(target.unit_index or 1)
@@ -223,6 +261,7 @@ class EquipmentService:
                 "broken": needs_repair,
                 "needs_repair": needs_repair,
                 "repair_unit_index": repair_unit_index,
+                "repair_unit_indices": repair_unit_indices,
                 "use_count": sum(int(r.use_count or 0) for r in units),
                 "failure_count": sum(int(r.failure_count or 0) for r in units),
                 "repair_count": sum(int(r.repair_count or 0) for r in units),
@@ -440,92 +479,127 @@ class EquipmentService:
                               goal_id: int | None = None,
                               node_id: int | None = None,
                               consumed_inputs: list[dict] | None = None,
-                              unit_index: int | None = None) -> dict:
+                              unit_index: int | None = None,
+                              unit_indices: list[int] | None = None) -> dict:
         rows = await self._rows(controller_agent_id, resource_type)
         critical = float(param("production.equipment_critical_condition"))
-        if not rows:
-            state = await self._get_or_create(
-                controller_agent_id, resource_type, minute, unit_index or 1
-            )
-        elif unit_index is not None:
-            state = next(
-                (row for row in rows
-                 if int(row.unit_index or 1) == int(unit_index)), None
-            )
-            if state is None:
+        requested: list[int] = []
+        if unit_indices is not None:
+            requested = sorted({
+                int(idx) for idx in unit_indices if int(idx) > 0
+            })
+            if not requested:
                 raise ValueError(
-                    f"Equipment unit {resource_type}#{unit_index} not found for "
+                    f"complete_repair({resource_type}) requires at least one unit_index"
+                )
+        elif unit_index is not None:
+            requested = [int(unit_index)]
+
+        targets: list[EquipmentState] = []
+        if not rows:
+            for idx in (requested or [1]):
+                targets.append(await self._get_or_create(
+                    controller_agent_id, resource_type, minute, idx
+                ))
+        elif requested:
+            by_index = {
+                int(row.unit_index or 1): row for row in rows
+            }
+            missing = [idx for idx in requested if idx not in by_index]
+            if missing:
+                raise ValueError(
+                    f"Equipment unit(s) {resource_type}#"
+                    f"{','.join(str(x) for x in missing)} not found for "
                     f"controller {controller_agent_id}"
                 )
+            targets = [by_index[idx] for idx in requested]
         else:
             broken = [
                 row for row in rows
                 if row.status == "broken"
                 or float(row.condition or 0.0) <= critical
             ]
-            state = sorted(
-                broken or rows, key=lambda row: int(row.unit_index or 1)
-            )[0]
+            if broken:
+                targets = sorted(broken, key=lambda row: int(row.unit_index or 1))
+            else:
+                targets = [sorted(rows, key=lambda row: int(row.unit_index or 1))[0]]
 
-        condition_before = float(state.condition or 0.0)
         repaired_condition = float(param("production.equipment_repaired_condition"))
-        state.condition = repaired_condition
-        state.status = "operational"
-        state.last_service_minute = int(minute)
-        state.repair_count = int(state.repair_count or 0) + 1
-        repaired_unit = int(state.unit_index or 1)
-        extra = dict(state.extra_data or {})
-        extra["last_repair"] = {
-            "minute": int(minute),
-            "unit_index": repaired_unit,
-            "goal_id": goal_id,
-            "node_id": node_id,
-            "actor_human_id": actor_human_id,
-            "condition_before": round(condition_before, 3),
-            "condition_after": round(repaired_condition, 3),
-            "consumed_inputs": list(consumed_inputs or []),
-        }
-        state.extra_data = extra
-        flag_modified(state, "extra_data")
-        self.session.add(EventLog(
-            event_type="equipment_repaired",
-            agent_id=int(controller_agent_id),
-            payload={
-                "resource_type": resource_type,
-                "unit_index": repaired_unit,
-                "condition_before": round(condition_before, 3),
-                "condition_after": round(repaired_condition, 3),
+        all_indices = [int(state.unit_index or 1) for state in targets]
+        repaired_units: list[dict] = []
+        for state in targets:
+            condition_before = float(state.condition or 0.0)
+            state.condition = repaired_condition
+            state.status = "operational"
+            state.last_service_minute = int(minute)
+            state.repair_count = int(state.repair_count or 0) + 1
+            repaired_unit = int(state.unit_index or 1)
+            extra = dict(state.extra_data or {})
+            extra["last_repair"] = {
                 "minute": int(minute),
+                "unit_index": repaired_unit,
+                "group_unit_indices": list(all_indices),
                 "goal_id": goal_id,
                 "node_id": node_id,
                 "actor_human_id": actor_human_id,
+                "condition_before": round(condition_before, 3),
+                "condition_after": round(repaired_condition, 3),
                 "consumed_inputs": list(consumed_inputs or []),
-            },
-        ))
-        self.session.add(WorldEvent(
-            event_type="equipment_repaired",
-            sim_minute=int(minute),
-            target_agent_id=int(controller_agent_id),
-            payload={
-                "resource_type": resource_type,
+            }
+            state.extra_data = extra
+            flag_modified(state, "extra_data")
+            self.session.add(EventLog(
+                event_type="equipment_repaired",
+                agent_id=int(controller_agent_id),
+                payload={
+                    "resource_type": resource_type,
+                    "unit_index": repaired_unit,
+                    "group_unit_indices": list(all_indices),
+                    "condition_before": round(condition_before, 3),
+                    "condition_after": round(repaired_condition, 3),
+                    "minute": int(minute),
+                    "goal_id": goal_id,
+                    "node_id": node_id,
+                    "actor_human_id": actor_human_id,
+                    "consumed_inputs": list(consumed_inputs or []),
+                },
+            ))
+            self.session.add(WorldEvent(
+                event_type="equipment_repaired",
+                sim_minute=int(minute),
+                target_agent_id=int(controller_agent_id),
+                payload={
+                    "resource_type": resource_type,
+                    "unit_index": repaired_unit,
+                    "unit_key": f"{resource_type}#{repaired_unit}",
+                    "group_unit_indices": list(all_indices),
+                    "condition": round(repaired_condition, 3),
+                    "goal_id": goal_id,
+                    "message": (
+                        f"Equipment '{resource_type}' unit #{repaired_unit} repaired "
+                        "and operational."
+                    ),
+                },
+                wake_controller=True,
+                processed=False,
+            ))
+            repaired_units.append({
                 "unit_index": repaired_unit,
-                "unit_key": f"{resource_type}#{repaired_unit}",
-                "condition": round(repaired_condition, 3),
-                "goal_id": goal_id,
-                "message": (
-                    f"Equipment '{resource_type}' unit #{repaired_unit} repaired "
-                    "and operational."
-                ),
-            },
-            wake_controller=True,
-            processed=False,
-        ))
+                "condition_before": round(condition_before, 3),
+                "condition_after": round(repaired_condition, 3),
+                "status": "operational",
+                "repair_count": int(state.repair_count or 0),
+            })
         await self.session.flush()
+        first = repaired_units[0]
         return {
             "resource_type": resource_type,
-            "unit_index": repaired_unit,
-            "condition_before": round(condition_before, 3),
-            "condition_after": round(repaired_condition, 3),
+            "unit_index": first["unit_index"],
+            "unit_indices": all_indices,
+            "unit_count": len(repaired_units),
+            "condition_before": first["condition_before"],
+            "condition_after": first["condition_after"],
             "status": "operational",
-            "repair_count": int(state.repair_count or 0),
+            "repair_count": first["repair_count"],
+            "repaired_units": repaired_units,
         }
