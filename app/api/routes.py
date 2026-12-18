@@ -5,6 +5,13 @@ from app.services.agent_service import AgentService, set_agent_idle, set_agent_o
 from app.services.chat_service import ChatService
 from app.services.program_service import ProgramService
 from app.services.agreement_service import AgreementService
+from app.services.world_service import WorldService, format_sim_time
+from app.services.personal_goal_service import PersonalGoalService
+from app.services.market_service import MarketService, MarketError
+from app.services.android_service import AndroidService, AndroidError
+from app.services.production_service import ProductionService, ProductionError
+from app.core.task_spec import TaskSpecError
+from app.core.atomic_actions import catalog_summary, expand_action, get_action
 from app.services.llm_service import llm_service
 from app.core.utils import utc_iso
 from pydantic import BaseModel
@@ -55,6 +62,153 @@ class RunProgramRequest(BaseModel):
     agent_id: int | None = None
     stdin: str = ""
     timeout: int | None = 20
+
+
+class AdvanceWorldRequest(BaseModel):
+    minutes: int = 60
+
+
+class RollbackProgramRequest(BaseModel):
+    editor_id: int | None = None
+
+
+class CreateLoanRequest(BaseModel):
+    creator_agent_id: int
+    lender: str
+    borrower: str
+    resource: str = "food"
+    amount: float
+    due_hours: float = 24
+    interest_pct: float = 0.0
+    title: str = ""
+    program_id: int | None = None
+    collateral_resource: str | None = None
+    collateral_amount: float = 0.0
+    grace_hours: float | None = None
+
+
+class CreateProgramContractRequest(BaseModel):
+    creator_agent_id: int
+    program_id: int
+    parties: list[str]
+    title: str = ""
+    description: str = ""
+    params: dict = {}
+
+
+class AgreementActionRequest(BaseModel):
+    agent_id: int
+
+
+class CreateTradeRequest(BaseModel):
+    creator_agent_id: int
+    from_human: str
+    give_resource: str
+    amount: float
+    to_human: str
+    receive_resource: str
+    receive_amount: float
+    title: str = ""
+    program_id: int | None = None
+
+
+class TravelRequest(BaseModel):
+    human_id: int
+    region: str
+    reason: str = ""
+
+
+class CreateProductionContractRequest(BaseModel):
+    creator_agent_id: int
+    client_human: str
+    supplier_agent_id: int
+    output_resource: str
+    quantity: float
+    unit: str
+    requirements: dict = {}
+    verification: list = []
+    title: str = ""
+    deadline_hours: float = 720.0
+    payment_resource: str | None = None
+    payment_amount: float = 0.0
+
+
+class ScheduleGoalRequest(BaseModel):
+    start_minute: int | None = None
+
+
+class PoolSizeRequest(BaseModel):
+    agent_id: int
+    size: int
+
+
+class ProductionGoalRequest(BaseModel):
+    controller_agent_id: int
+    title: str | None = None
+    output_resource: str
+    quantity: float
+    unit: str
+    requirements: dict = {}
+    verification: list = []
+
+
+class GoalFocusRequest(BaseModel):
+    kind: str
+    focus: str = ""
+
+
+class SignVersionRequest(BaseModel):
+    agent_id: int
+    note: str = ""
+
+
+class ScenarioSettingsRequest(BaseModel):
+    changes: dict
+
+
+class ScenarioRunRequest(BaseModel):
+    days: int = 7
+    agent_count: int = 1
+    pool_size: int = 12
+    random_seed: int = 42
+
+
+class MarketOrderRequest(BaseModel):
+    agent_id: int
+    human_id: int
+    resource: str
+    side: str
+    quantity: float
+    limit_price: float
+
+
+class CancelOrderRequest(BaseModel):
+    agent_id: int
+
+
+class NewsRequest(BaseModel):
+    headline: str
+    category: str = "general"
+    resource_type: str | None = None
+    sentiment: float = 0.0
+    magnitude: float | None = None
+    expires_days: float = 7.0
+    agent_id: int | None = None
+
+
+class AndroidRequest(BaseModel):
+    agent_id: int
+    region: str | None = None
+    name: str | None = None
+
+
+class AckEventsRequest(BaseModel):
+    controller_agent_id: int
+    event_ids: list[int] | None = None
+    up_to_minute: int | None = None
+
+
+
 
 
 @router.get("/logs")
@@ -158,8 +312,14 @@ async def delete_goal(goal_id: int, session: AsyncSession = Depends(get_session)
 async def list_models():
     return {
         "models": llm_service.available_models(),
-        "current": llm_service.current_model_name()
+        "current": llm_service.current_model_name(),
+        "llm": llm_service.status(),
     }
+
+
+@router.get("/llm/status")
+async def llm_status():
+    return llm_service.status()
 
 
 @router.post("/models/select")
@@ -222,6 +382,7 @@ async def get_agent(agent_id: int, session: AsyncSession = Depends(get_session))
     agreements = await agreement_service.get_agreements_by_agent(agent.id)
     messages = await chat_service.get_messages_by_agent(agent.id)
     partners = await chat_service.get_conversation_partners(agent.id)
+    personal_goals = await PersonalGoalService(session).list_goals(agent.id)
     
     return {
         "id": agent.id,
@@ -229,6 +390,7 @@ async def get_agent(agent_id: int, session: AsyncSession = Depends(get_session))
         "topic": agent.topic,
         "knowledge": agent.knowledge,
         "memory": agent.memory or [],
+        "personal_goals": personal_goals,
         "is_active": agent.is_active,
         "last_active": utc_iso(agent.last_active),
         "status": (agent_activity(agent.id) or {}).get("status", "idle"),
@@ -241,6 +403,53 @@ async def get_agent(agent_id: int, session: AsyncSession = Depends(get_session))
         "conversation_partners": partners,
         "recent_messages": messages[-10:]
     }
+
+
+@router.get("/agents/{agent_id}/goals")
+async def get_agent_personal_goals(agent_id: int, evaluate: bool = True,
+                                   session: AsyncSession = Depends(get_session)):
+    """The agent's two mandatory goals (survival, realism) with live progress."""
+    service = PersonalGoalService(session)
+    agent = await AgentService(session).get_agent(agent_id)
+    if not agent:
+        raise HTTPException(404, "Agent not found")
+    if evaluate:
+        goals = await service.evaluate_agent(agent_id, commit=True)
+    else:
+        goals = await service.list_goals(agent_id, commit=True)
+    return {"agent_id": agent_id, "agent_name": agent.name, "goals": goals}
+
+
+@router.post("/agents/{agent_id}/goals/evaluate")
+async def evaluate_agent_personal_goals(agent_id: int,
+                                        session: AsyncSession = Depends(get_session)):
+    """Re-score both personal goals from the current simulation state."""
+    service = PersonalGoalService(session)
+    agent = await AgentService(session).get_agent(agent_id)
+    if not agent:
+        raise HTTPException(404, "Agent not found")
+    goals = await service.evaluate_agent(agent_id, commit=True)
+    return {"agent_id": agent_id, "agent_name": agent.name, "goals": goals}
+
+
+@router.post("/agents/{agent_id}/goals/focus")
+async def set_agent_goal_focus(agent_id: int, req: GoalFocusRequest,
+                               session: AsyncSession = Depends(get_session)):
+    """Set or clear the strategic focus of the survival or realism goal."""
+    service = PersonalGoalService(session)
+    agent = await AgentService(session).get_agent(agent_id)
+    if not agent:
+        raise HTTPException(404, "Agent not found")
+    goal = await service.set_focus(agent_id, req.kind, req.focus, commit=True)
+    if goal is None:
+        raise HTTPException(400, "kind must be 'survival' or 'realism'")
+    return goal
+
+
+@router.get("/world/personal-goals")
+async def world_personal_goals(session: AsyncSession = Depends(get_session)):
+    """Fresh evaluation of the survival + realism goals of every controller."""
+    return await PersonalGoalService(session).overview(commit=True)
 
 
 @router.post("/agents/{agent_id}/wake")
@@ -309,10 +518,613 @@ async def create_program(req: CreateProgramRequest,
     return {"id": program.id, "name": program.name}
 
 
+@router.get("/world/state")
+async def get_world_state(session: AsyncSession = Depends(get_session)):
+    service = WorldService(session)
+    return await service.snapshot()
+
+
+@router.post("/world/advance")
+async def advance_world(req: AdvanceWorldRequest, session: AsyncSession = Depends(get_session)):
+    if req.minutes <= 0 or req.minutes > 60 * 24 * 365 * 10:
+        raise HTTPException(400, "minutes must be between 1 and 10 years")
+    service = WorldService(session)
+    state = await service.get_state_row()
+    result = await service.advance_clock(req.minutes)
+    return {
+        "ok": True,
+        "time": format_sim_time(result["state"].world_minute),
+        "events_created": result["events_created"],
+        "routine": result.get("routine"),
+        "overdue_loans": result.get("overdue_loans", 0),
+        "defaulted_loans": result.get("defaulted_loans", 0),
+    }
+
+
+@router.get("/world/agreements")
+async def list_world_agreements(limit: int = 50,
+                                session: AsyncSession = Depends(get_session)):
+    from app.services.contract_service import ContractService
+    return await ContractService(session).list_agreements(max(1, min(limit, 200)))
+
+
+@router.post("/world/agreements/loan")
+async def create_world_loan(req: CreateLoanRequest,
+                            session: AsyncSession = Depends(get_session)):
+    from app.services.contract_service import ContractService, ContractError
+    from app.services.ledger_service import LedgerError
+    try:
+        return await ContractService(session).create_loan(
+            req.creator_agent_id, req.lender, req.borrower, req.resource,
+            req.amount, req.due_hours, req.interest_pct, req.title, req.program_id,
+            collateral_resource=req.collateral_resource,
+            collateral_amount=req.collateral_amount,
+            grace_hours=req.grace_hours,
+        )
+    except (ContractError, LedgerError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/world/agreements/contract")
+async def create_world_program_contract(req: CreateProgramContractRequest,
+                                        session: AsyncSession = Depends(get_session)):
+    from app.services.contract_service import ContractService, ContractError
+    from app.services.ledger_service import LedgerError
+    try:
+        return await ContractService(session).create_program_contract(
+            req.creator_agent_id, req.program_id, req.parties,
+            req.title, req.description, req.params,
+        )
+    except (ContractError, LedgerError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/world/agreements/production")
+async def create_world_production_contract(req: CreateProductionContractRequest,
+                                           session: AsyncSession = Depends(get_session)):
+    from app.services.contract_service import ContractService, ContractError
+    from app.services.ledger_service import LedgerError
+    try:
+        return await ContractService(session).create_production_contract(
+            req.creator_agent_id, req.client_human, req.supplier_agent_id,
+            req.output_resource, req.quantity, req.unit, req.requirements,
+            req.verification, req.title, req.deadline_hours,
+            req.payment_resource, req.payment_amount,
+        )
+    except (ContractError, LedgerError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/world/agreements/{agreement_id}/execute")
+async def execute_world_program_contract(agreement_id: int,
+                                         req: AgreementActionRequest,
+                                         session: AsyncSession = Depends(get_session)):
+    from app.services.contract_service import ContractService, ContractError
+    from app.services.ledger_service import LedgerError
+    try:
+        return await ContractService(session).execute_program_contract(
+            agreement_id, req.agent_id,
+        )
+    except (ContractError, LedgerError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/world/agreements/{agreement_id}/sign")
+async def sign_world_agreement(agreement_id: int, req: AgreementActionRequest,
+                               session: AsyncSession = Depends(get_session)):
+    from app.services.contract_service import ContractService, ContractError
+    from app.services.ledger_service import LedgerError
+    try:
+        return await ContractService(session).sign(agreement_id, req.agent_id)
+    except (ContractError, LedgerError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/world/agreements/{agreement_id}/repay")
+async def repay_world_agreement(agreement_id: int, req: AgreementActionRequest,
+                                session: AsyncSession = Depends(get_session)):
+    from app.services.contract_service import ContractService, ContractError
+    from app.services.ledger_service import LedgerError
+    try:
+        return await ContractService(session).repay(agreement_id, req.agent_id)
+    except (ContractError, LedgerError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/world/agreements/trade")
+async def create_world_trade(req: CreateTradeRequest,
+                             session: AsyncSession = Depends(get_session)):
+    from app.services.contract_service import ContractService, ContractError
+    from app.services.ledger_service import LedgerError
+    try:
+        return await ContractService(session).create_trade(
+            req.creator_agent_id, req.from_human, req.give_resource, req.amount,
+            req.to_human, req.receive_resource, req.receive_amount,
+            req.title, req.program_id,
+        )
+    except (ContractError, LedgerError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/world/travel")
+async def world_travel(req: TravelRequest,
+                       session: AsyncSession = Depends(get_session)):
+    from app.models.models import Human
+    from app.services.travel_service import TravelService, TravelError
+    human = await session.get(Human, req.human_id)
+    if not human:
+        raise HTTPException(404, "Human not found")
+    travel = TravelService(session)
+    region = await travel.find_region(req.region)
+    if not region:
+        raise HTTPException(404, "Region not found")
+    try:
+        result = await travel.start_journey(human, region, req.reason)
+    except TravelError as e:
+        raise HTTPException(400, str(e))
+    await session.commit()
+    return result
+
+
+@router.get("/world/humans")
+async def list_world_humans(controller_agent_id: int | None = None,
+                            session: AsyncSession = Depends(get_session)):
+    service = WorldService(session)
+    return await service.list_humans(controller_agent_id)
+
+
+@router.get("/world/metrics")
+async def world_metrics(session: AsyncSession = Depends(get_session)):
+    from app.services.experiment_service import ExperimentService
+    return await ExperimentService(session).metrics()
+
+
+@router.post("/world/pool")
+async def set_world_pool(req: PoolSizeRequest,
+                         session: AsyncSession = Depends(get_session)):
+    service = WorldService(session)
+    try:
+        return await service.set_controller_pool_size(req.agent_id, req.size)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/world/ledger/audit")
+async def world_ledger_audit(session: AsyncSession = Depends(get_session)):
+    service = WorldService(session)
+    return await service.ledger_audit()
+
+
+@router.get("/world/demography")
+async def world_demography(session: AsyncSession = Depends(get_session)):
+    """Age structure, births/deaths and pregnancies of the current world."""
+    from app.services.experiment_service import ExperimentService
+    metrics = await ExperimentService(session).metrics()
+    return metrics["demography"]
+
+
+@router.get("/world/scenarios")
+async def list_world_scenarios():
+    """Available what-if presets and every configurable scenario setting."""
+    from app.services.scenario_service import SCENARIO_DEFAULTS, ScenarioService
+    return {"scenarios": ScenarioService.catalog(), "defaults": SCENARIO_DEFAULTS}
+
+
+@router.get("/world/settings")
+async def get_world_settings(session: AsyncSession = Depends(get_session)):
+    from app.services.scenario_service import ScenarioService
+    return await ScenarioService(session).get_settings()
+
+
+@router.post("/world/settings")
+async def update_world_settings(req: ScenarioSettingsRequest,
+                                session: AsyncSession = Depends(get_session)):
+    """Persist scenario knobs for the live world (validated against the registry)."""
+    from app.services.scenario_service import ScenarioService
+    service = ScenarioService(session)
+    try:
+        applied = await service.set_settings(req.changes)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"applied": applied, "settings": await service.get_settings()}
+
+
+@router.post("/world/settings/reset")
+async def reset_world_settings(session: AsyncSession = Depends(get_session)):
+    from app.services.scenario_service import ScenarioService
+    service = ScenarioService(session)
+    removed = await service.reset()
+    return {"removed": removed, "settings": await service.get_settings()}
+
+
+@router.post("/world/scenarios/{name}/run")
+async def run_world_scenario(name: str, req: ScenarioRunRequest | None = None,
+                             session: AsyncSession = Depends(get_session)):
+    """Compare a preset against the baseline on two isolated fresh worlds.
+
+    This runs full routine simulation twice and can take a while for long
+    experiments; both runs are reported with their metrics and deltas.
+    """
+    from app.services.experiment_service import run_scenario_experiment
+    from app.services.scenario_service import ScenarioService
+    if name not in {s["name"] for s in ScenarioService.catalog()}:
+        raise HTTPException(404, f"Unknown scenario '{name}'")
+    req = req or ScenarioRunRequest()
+    try:
+        report = await run_scenario_experiment(
+            name, days=req.days, agent_count=req.agent_count,
+            random_seed=req.random_seed, pool_size=req.pool_size,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {
+        "scenario": name,
+        "config": report["config"],
+        "baseline": report["baseline"],
+        "variant": report["variant"],
+        "delta": report["delta"],
+    }
+
+
+@router.get("/world/androids")
+async def world_androids(session: AsyncSession = Depends(get_session)):
+    """Android workers, energy, production and their share of effective labor."""
+    return await AndroidService(session).metrics()
+
+
+@router.post("/world/androids")
+async def create_world_android(req: AndroidRequest,
+                               session: AsyncSession = Depends(get_session)):
+    """Build one android; its materials are consumed through the ledger."""
+    try:
+        return await AndroidService(session).create_android(
+            req.agent_id, region_code=req.region, name=req.name,
+        )
+    except AndroidError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/world/equipment")
+async def world_equipment(controller_agent_id: int | None = None,
+                          session: AsyncSession = Depends(get_session)):
+    """Reusable equipment condition, wear, failures and repair counts."""
+    from app.services.equipment_service import EquipmentService
+    return {
+        "equipment": await EquipmentService(session).list_states(
+            controller_agent_id
+        )
+    }
+
+
+@router.get("/world/logistics")
+async def world_logistics(controller_agent_id: int | None = None,
+                          status: str | None = None, limit: int = 100,
+                          session: AsyncSession = Depends(get_session)):
+    """Warehouses, cargo shipments, in-transit custody and carrying capacities."""
+    from app.services.logistics_service import LogisticsService
+    return await LogisticsService(session).metrics(
+        controller_agent_id=controller_agent_id, status=status, limit=limit
+    )
+
+
+@router.get("/world/warehouses")
+async def world_warehouses(controller_agent_id: int | None = None,
+                           session: AsyncSession = Depends(get_session)):
+    """Controller community warehouses with ledger-backed stock by region."""
+    from app.services.logistics_service import LogisticsService
+    return {
+        "warehouses": await LogisticsService(session).list_warehouses(
+            controller_agent_id
+        )
+    }
+
+
+@router.get("/world/shipments")
+async def world_shipments(controller_agent_id: int | None = None,
+                          status: str | None = None, limit: int = 100,
+                          session: AsyncSession = Depends(get_session)):
+    """Logistics trips with departure/arrival, porter, vehicle and custody state."""
+    from app.services.logistics_service import LogisticsService
+    return {
+        "shipments": await LogisticsService(session).list_shipments(
+            controller_agent_id, status=status, limit=limit
+        )
+    }
+
+
+@router.get("/world/events")
+async def world_events(controller_agent_id: int | None = None,
+                       status: str = "all",
+                       event_type: str | None = None,
+                       limit: int = 50, offset: int = 0,
+                       session: AsyncSession = Depends(get_session)):
+    """Controller event journal with pending/processed counts and queue summary."""
+    from app.services.event_journal_service import (
+        EventJournalError, EventJournalService,
+    )
+    try:
+        return await EventJournalService(session).journal(
+            controller_agent_id, status=status, event_type=event_type,
+            limit=limit, offset=offset,
+        )
+    except EventJournalError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.post("/world/events/ack")
+async def acknowledge_world_events(req: AckEventsRequest,
+                                   session: AsyncSession = Depends(get_session)):
+    """Acknowledge pending controller events (all, selected ids, or up to minute)."""
+    from app.services.event_journal_service import (
+        EventJournalError, EventJournalService,
+    )
+    try:
+        return await EventJournalService(session).acknowledge(
+            req.controller_agent_id, event_ids=req.event_ids,
+            up_to_minute=req.up_to_minute, commit=True,
+        )
+    except EventJournalError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.get("/world/markets")
+async def world_markets(session: AsyncSession = Depends(get_session)):
+    """Market prices, volume, open orders, active news and recent trades."""
+    return await MarketService(session).market_metrics()
+
+
+@router.get("/world/markets/{resource}/history")
+async def world_market_history(resource: str, limit: int = 50,
+                               session: AsyncSession = Depends(get_session)):
+    try:
+        return {"resource": resource,
+                "points": await MarketService(session).price_history(resource, limit)}
+    except MarketError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.post("/world/markets/orders")
+async def place_market_order(req: MarketOrderRequest,
+                             session: AsyncSession = Depends(get_session)):
+    try:
+        return await MarketService(session).place_order(
+            req.agent_id, req.human_id, req.resource, req.side,
+            req.quantity, req.limit_price,
+        )
+    except MarketError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/world/markets/orders/{order_id}/cancel")
+async def cancel_market_order(order_id: int, req: CancelOrderRequest,
+                              session: AsyncSession = Depends(get_session)):
+    try:
+        return await MarketService(session).cancel_order(order_id, req.agent_id)
+    except MarketError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/world/news")
+async def world_news(limit: int = 20, active_only: bool = False,
+                     session: AsyncSession = Depends(get_session)):
+    return await MarketService(session).list_news(limit, active_only)
+
+
+@router.post("/world/news")
+async def publish_world_news(req: NewsRequest,
+                             session: AsyncSession = Depends(get_session)):
+    """Publish a news item; affected markets are repriced immediately."""
+    try:
+        return await MarketService(session).publish_news(
+            req.headline, category=req.category, resource_type=req.resource_type,
+            sentiment=req.sentiment, magnitude=req.magnitude,
+            expires_days=req.expires_days, source="api", agent_id=req.agent_id,
+        )
+    except MarketError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/world/map")
+async def world_map(layer: str = "land", session: AsyncSession = Depends(get_session)):
+    if layer not in ("land", "land_110m", "lakes", "rivers", "countries"):
+        raise HTTPException(400, "Unknown map layer")
+    service = WorldService(session)
+    try:
+        return await service.map_geojson(layer)
+    except FileNotFoundError:
+        raise HTTPException(404, f"Map layer '{layer}' is not installed")
+
+
+@router.get("/programs/{program_id}/versions")
+async def list_program_versions(program_id: int, session: AsyncSession = Depends(get_session)):
+    service = ProgramService(session)
+    if not await service.get_program(program_id):
+        raise HTTPException(404, "Program not found")
+    return await service.list_versions(program_id)
+
+
+@router.get("/programs/{program_id}/versions/diff")
+async def diff_program_versions(program_id: int,
+                                from_version: int | None = None,
+                                to_version: int | None = None,
+                                session: AsyncSession = Depends(get_session)):
+    """Unified diff between two program snapshots (default: previous -> latest)."""
+    service = ProgramService(session)
+    result = await service.diff_versions(program_id, from_version, to_version)
+    if result is None:
+        raise HTTPException(404, "Program or version not found")
+    return result
+
+
+@router.post("/programs/{program_id}/versions/{version}/sign")
+async def sign_program_version(program_id: int, version: int, req: SignVersionRequest,
+                               session: AsyncSession = Depends(get_session)):
+    """Approve one exact version; re-signing is idempotent."""
+    result = await ProgramService(session).sign_version(
+        program_id, version, req.agent_id, req.note
+    )
+    if result is None:
+        raise HTTPException(404, "Program, version or agent not found")
+    return result
+
+
+@router.get("/programs/{program_id}/versions/{version}/signatures")
+async def list_program_version_signatures(program_id: int, version: int,
+                                          session: AsyncSession = Depends(get_session)):
+    service = ProgramService(session)
+    if not await service.get_program(program_id):
+        raise HTTPException(404, "Program not found")
+    return await service.list_signatures(program_id, version)
+
+
+@router.get("/programs/{program_id}/signatures/verify")
+async def verify_program_signatures(program_id: int, version: int | None = None,
+                                    session: AsyncSession = Depends(get_session)):
+    """Recompute signatures against the stored snapshots (tamper detection)."""
+    result = await ProgramService(session).verify_signatures(program_id, version)
+    if result is None:
+        raise HTTPException(404, "Program or version not found")
+    return result
+
+
+@router.get("/system/parameters")
+async def system_parameters(group: str | None = None):
+    """Every simulation constant with its unit and real-world source."""
+    from app.core.parameters import PARAMETERS, all_parameters, by_group
+    if group:
+        return {
+            "group": group,
+            "parameters": [
+                p.as_dict() for p in PARAMETERS.values() if p.group == group
+            ],
+        }
+    return {
+        "count": len(PARAMETERS),
+        "groups": by_group(),
+        "parameters": all_parameters(),
+    }
+
+
+@router.get("/system/migrations")
+async def system_migrations():
+    """Schema migration status (applied and pending)."""
+    from app.core.database import engine
+    from app.core.migrator import migration_status
+    return await migration_status(engine)
+
+
+@router.post("/programs/{program_id}/versions/{version}/rollback")
+async def rollback_program(program_id: int, version: int,
+                           req: RollbackProgramRequest | None = None,
+                           session: AsyncSession = Depends(get_session)):
+    service = ProgramService(session)
+    editor_id = req.editor_id if req and req.editor_id is not None else 0
+    updated = await service.rollback_program(program_id, version, editor_id)
+    if not updated:
+        raise HTTPException(404, "Program or version not found")
+    return {"ok": True, "id": updated.id, "version": updated.version}
+
+
 @router.get("/agreements")
 async def list_agreements(limit: int = 50, session: AsyncSession = Depends(get_session)):
     service = AgreementService(session)
     return await service.list_agreements(limit)
+
+
+@router.get("/world/production/processes")
+async def world_production_processes(session: AsyncSession = Depends(get_session)):
+    """Scientific process registry with validation and mass balances."""
+    return ProductionService(session).list_processes()
+
+
+@router.get("/world/production/processes/{process_id}")
+async def world_production_process(process_id: str,
+                                   session: AsyncSession = Depends(get_session)):
+    try:
+        return ProductionService(session).get_process(process_id)
+    except ProductionError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.get("/world/production/actions")
+async def world_production_actions(kind: str | None = None,
+                                   detail: str = "coarse"):
+    """Atomic operation vocabulary; optional expansion at coarse/fine depth."""
+    if kind:
+        try:
+            action = get_action(kind).as_dict()
+            action["expanded"] = expand_action(kind, detail)
+            return action
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(400, str(exc))
+    return catalog_summary()
+
+
+@router.post("/world/production/goals")
+async def plan_production_goal(req: ProductionGoalRequest,
+                               session: AsyncSession = Depends(get_session)):
+    """Validate a production order, build its AND/OR graph and completeness report."""
+    try:
+        return await ProductionService(session).plan_goal(
+            controller_agent_id=req.controller_agent_id,
+            output_resource=req.output_resource,
+            quantity=req.quantity,
+            unit=req.unit,
+            requirements=req.requirements,
+            verification=req.verification,
+            title=req.title,
+        )
+    except (TaskSpecError, ProductionError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/world/production/goals")
+async def list_production_goals(controller_agent_id: int | None = None,
+                                limit: int = 50,
+                                session: AsyncSession = Depends(get_session)):
+    return await ProductionService(session).list_goals(
+        controller_agent_id=controller_agent_id, limit=limit
+    )
+
+
+@router.get("/world/production/goals/{goal_id}")
+async def get_production_goal(goal_id: int,
+                              session: AsyncSession = Depends(get_session)):
+    try:
+        return await ProductionService(session).get_goal(goal_id)
+    except ProductionError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.get("/world/production/goals/{goal_id}/report")
+async def get_production_goal_report(goal_id: int,
+                                     session: AsyncSession = Depends(get_session)):
+    try:
+        return await ProductionService(session).get_report(goal_id)
+    except ProductionError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.post("/world/production/goals/{goal_id}/execute")
+async def execute_production_goal(goal_id: int,
+                                  session: AsyncSession = Depends(get_session)):
+    """Execute concrete atomic instructions; only the simulator credits products."""
+    try:
+        return await ProductionService(session).execute_goal(goal_id)
+    except ProductionError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/world/production/goals/{goal_id}/schedule")
+async def schedule_production_goal(goal_id: int,
+                                   req: ScheduleGoalRequest | None = None,
+                                   session: AsyncSession = Depends(get_session)):
+    """Schedule all atomic operations on the simulation clock with human work blocks."""
+    try:
+        start = req.start_minute if req else None
+        return await ProductionService(session).schedule_goal(goal_id, start_minute=start)
+    except ProductionError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @router.post("/agreements")

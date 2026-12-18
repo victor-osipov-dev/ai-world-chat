@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import re
@@ -10,6 +11,7 @@ import time
 logger = logging.getLogger(__name__)
 
 MAX_OUTPUT = 20000  # chars kept from stdout+stderr
+MAX_WORLD_ACTIONS = 50
 
 # Light guard against the most destructive operations. This is NOT a security
 # boundary; it just stops common footguns. Writing files is allowed because the
@@ -23,6 +25,103 @@ _DESTRUCTIVE = (
     "os.chown(",
     "os.truncate(",
 )
+
+# Programs run with a read-only world snapshot and validated action intents;
+# block obvious network/process escape hatches so programs cannot bypass that.
+_FORBIDDEN = (
+    "import socket", "from socket",
+    "import urllib", "from urllib",
+    "import requests", "from requests",
+    "import http", "from http",
+    "import ftplib", "import smtplib", "import telnetlib",
+    "import ctypes", "from ctypes",
+    "import subprocess", "from subprocess",
+    "import multiprocessing", "from multiprocessing",
+    "os.system(", "os.popen(", "os.exec", "os.spawn",
+    "__import__(",
+)
+
+_WORLD_API_MODULE = '''"""Read-only world API + validated action intents for programs.
+
+Provided by the simulation. `data()` returns the current world snapshot.
+`transfer(...)` queues a ledger transfer request from one of your humans;
+it is validated and executed by the simulation after the program finishes.
+When a program runs as a contract, `contract()` returns its agreement id,
+title, params and signed parties; transfers may only come from those parties.
+"""
+import json
+import os
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load():
+    with open(os.path.join(_HERE, "world_api.json"), "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _queue(action):
+    path = os.path.join(_HERE, "world_actions.json")
+    actions = []
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, list):
+                actions = loaded
+        except Exception:
+            actions = []
+    actions.append(action)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(actions[:50], f, ensure_ascii=False)
+
+
+def data():
+    return _load()
+
+
+def time():
+    return _load().get("world", {}).get("time", {})
+
+
+def regions():
+    return _load().get("world", {}).get("regions", [])
+
+
+def deposits():
+    return _load().get("world", {}).get("deposits", [])
+
+
+def humans():
+    return _load().get("world", {}).get("humans", [])
+
+
+def my_humans():
+    info = _load()
+    agent_id = info.get("agent_id")
+    return [h for h in info.get("world", {}).get("humans", []) if h.get("controller_agent_id") == agent_id]
+
+
+def agreements():
+    return _load().get("world", {}).get("agreements", [])
+
+
+def contract():
+    """Contract context when this program runs as a program contract."""
+    return _load().get("contract", {})
+
+
+def transfer(from_human, to_human, resource, amount, reason=""):
+    """Queue a ledger transfer from one of your humans to any alive human."""
+    _queue({
+        "type": "transfer",
+        "from_human": from_human,
+        "to_human": to_human,
+        "resource": str(resource).strip().lower(),
+        "amount": float(amount),
+        "reason": str(reason or "")[:200],
+    })
+'''
 
 # Injected before the program so a weak 4B model doesn't crash on the most
 # common missing imports (e.g. datetime.datetime.now() without `import datetime`).
@@ -38,7 +137,17 @@ _STDLIB_SHIELD = {
     "builtins", "sys", "os", "json", "re", "time", "datetime", "math",
     "random", "statistics", "collections", "itertools", "io", "shutil",
     "subprocess", "pathlib", "typing", "functools", "asyncio", "string",
+    "world_api",
 }
+
+
+def _sandbox_env() -> dict:
+    """Minimal environment: no API keys or unrelated secrets leak to programs."""
+    keep = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "PATHEXT")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    return env
 
 
 def sanitize_module_name(name: str) -> str:
@@ -52,13 +161,33 @@ def sanitize_module_name(name: str) -> str:
     return clean
 
 
+def _read_world_actions(tmp: str) -> list[dict]:
+    path = os.path.join(tmp, "world_actions.json")
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, list):
+            return [a for a in loaded[:MAX_WORLD_ACTIONS] if isinstance(a, dict)]
+    except Exception as e:
+        logger.warning("could not read world actions: %s", e)
+    return []
+
+
 async def run_python(code: str, stdin: str = "", timeout: int = 20,
-                     modules: dict[str, str] | None = None) -> dict:
+                     modules: dict[str, str] | None = None,
+                     world_api: dict | None = None) -> dict:
     """Execute Python code in an isolated temp directory.
 
     `modules` maps module names -> source code. Each is written into the temp
     directory as <name>.py (with the prelude prepended) so programs can import
     one another, e.g. `from FairnessAuditProtocol import log_fairness_check`.
+
+    If `world_api` is provided ({"agent_id": ..., "world": snapshot}) the
+    program gets a read-only `world_api` module and may queue validated action
+    intents (e.g. transfer); they are returned as `world_actions` and applied
+    by ProgramService through the ledger.
 
     Returns:
         {
@@ -68,20 +197,30 @@ async def run_python(code: str, stdin: str = "", timeout: int = 20,
             "error": str,           # short error headline
             "timed_out": bool,
             "duration_ms": int,
+            "world_actions": list,  # queued intents (validated later)
         }
     """
     code = (code or "").strip()
     if not code:
         return {"status": "error", "exit_code": 1, "output": "", "error": "Empty program",
-                "timed_out": False, "duration_ms": 0}
+                "timed_out": False, "duration_ms": 0, "world_actions": []}
     if any(d in code for d in _DESTRUCTIVE):
         return {"status": "guard", "exit_code": None, "output": "",
                 "error": "Blocked operation: the program uses filesystem-destructive calls.",
-                "timed_out": False, "duration_ms": 0}
+                "timed_out": False, "duration_ms": 0, "world_actions": []}
+    if any(d in code for d in _FORBIDDEN):
+        return {"status": "guard", "exit_code": None, "output": "",
+                "error": "Blocked operation: programs cannot use network, subprocess, ctypes or dynamic imports.",
+                "timed_out": False, "duration_ms": 0, "world_actions": []}
 
     tmp = tempfile.mkdtemp(prefix="world_run_")
     script = os.path.join(tmp, "main.py")
     try:
+        if world_api is not None:
+            with open(os.path.join(tmp, "world_api.json"), "w", encoding="utf-8") as f:
+                json.dump(world_api, f, ensure_ascii=False)
+            with open(os.path.join(tmp, "world_api.py"), "w", encoding="utf-8") as f:
+                f.write(_WORLD_API_MODULE)
         if modules:
             written: set[str] = set()
             for mod_name, mod_code in (modules or {}).items():
@@ -104,6 +243,7 @@ async def run_python(code: str, stdin: str = "", timeout: int = 20,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             cwd=tmp,
+            env=_sandbox_env(),
         )
         try:
             stdin_bytes = stdin.encode("utf-8", errors="replace") if stdin else None
@@ -128,22 +268,26 @@ async def run_python(code: str, stdin: str = "", timeout: int = 20,
         if len(raw) > MAX_OUTPUT:
             raw = raw[-MAX_OUTPUT:] + "\n...[output truncated]"
         raw = raw.strip()
+        actions = _read_world_actions(tmp)
 
         if timed_out:
-            return {
+            result = {
                 "status": "timeout", "exit_code": None,
                 "output": (raw + f"\n[program timed out after {timeout}s]").strip(),
                 "error": f"Timeout: program did not finish within {timeout}s",
                 "timed_out": True, "duration_ms": duration_ms,
             }
-        if proc.returncode == 0:
-            return {"status": "success", "exit_code": 0, "output": raw,
-                    "error": "", "timed_out": False, "duration_ms": duration_ms}
-        return {
-            "status": "error", "exit_code": proc.returncode,
-            "output": raw,
-            "error": (raw or f"Program exited with code {proc.returncode}")[-4000:],
-            "timed_out": False, "duration_ms": duration_ms,
-        }
+        elif proc.returncode == 0:
+            result = {"status": "success", "exit_code": 0, "output": raw,
+                      "error": "", "timed_out": False, "duration_ms": duration_ms}
+        else:
+            result = {
+                "status": "error", "exit_code": proc.returncode,
+                "output": raw,
+                "error": (raw or f"Program exited with code {proc.returncode}")[-4000:],
+                "timed_out": False, "duration_ms": duration_ms,
+            }
+        result["world_actions"] = actions
+        return result
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

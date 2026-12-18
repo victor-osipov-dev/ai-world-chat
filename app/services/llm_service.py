@@ -4,6 +4,8 @@ from pathlib import Path
 import asyncio
 import logging
 import os
+import shlex
+import shutil
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,180 @@ class LLMService:
         return sorted(models, key=lambda m: m["name"].lower())
 
     def current_model_name(self) -> str:
+        provider = self.provider_name()
+        if provider == "jcode":
+            return settings.jcode_model
+        if provider == "opencode":
+            return settings.opencode_model
         return self._resolve_model_path().name
+
+    # ---------- external provider: jcode (OpenCode Go / Iceman Contributor Free) ----------
+
+    def provider_name(self) -> str:
+        return (settings.llm_provider or "local").strip().lower()
+
+    def _jcode_tokens(self) -> list[str]:
+        tokens = shlex.split(settings.jcode_command or "")
+        return tokens or ["jcode"]
+
+    def jcode_available(self) -> bool:
+        tokens = self._jcode_tokens()
+        if not tokens:
+            return False
+        exe = tokens[0]
+        if Path(exe).exists():
+            return True
+        return shutil.which(exe) is not None
+
+    @staticmethod
+    def _flatten_prompt(system_prompt: str, messages: list[dict]) -> str:
+        parts = [f"SYSTEM:\n{system_prompt}"]
+        for msg in messages:
+            role = str(msg.get("role", "user")).upper()
+            parts.append(f"{role}:\n{msg.get('content', '')}")
+        parts.append("ASSISTANT:\n")
+        return "\n\n".join(parts)
+
+    async def _jcode_generate(self, system_prompt: str, messages: list[dict]) -> str:
+        prompt = self._flatten_prompt(system_prompt, messages)
+        args = self._jcode_tokens()
+        pattern = shlex.split(settings.jcode_run_args or "run --model {model}") or ["run", "--model", "{model}"]
+        args += [tok.format(model=settings.jcode_model) for tok in pattern]
+        prompt_mode = (settings.jcode_prompt_mode or "stdin").strip().lower()
+        stdin_bytes = None
+        if prompt_mode == "arg":
+            args.append(prompt)
+        else:
+            stdin_bytes = prompt.encode("utf-8", errors="replace")
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=asyncio.subprocess.PIPE if stdin_bytes is not None else asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            out_bytes, _ = await asyncio.wait_for(
+                proc.communicate(input=stdin_bytes), timeout=settings.jcode_timeout
+            )
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                await proc.communicate()
+            except Exception:
+                pass
+            raise RuntimeError(f"jcode timed out after {settings.jcode_timeout}s")
+        raw = (out_bytes or b"").decode("utf-8", errors="replace").strip()
+        if proc.returncode != 0:
+            raise RuntimeError(f"jcode exited with code {proc.returncode}: {raw[-500:]}")
+        if not raw:
+            raise RuntimeError("jcode returned empty output")
+        return raw
+
+    # ---------- external provider: opencode (OpenCode Go HTTP API) ----------
+
+    @staticmethod
+    def _opencode_api_key() -> str | None:
+        return os.environ.get("OPENCODE_GO_API_KEY") or os.environ.get("OPENCODE_API_KEY")
+
+    def opencode_available(self) -> bool:
+        return bool(self._opencode_api_key())
+
+    def _opencode_sync(self, system_prompt: str, messages: list[dict],
+                       max_tokens: int | None) -> str:
+        import json
+        import urllib.request
+
+        key = self._opencode_api_key()
+        if not key:
+            raise RuntimeError("OPENCODE_GO_API_KEY is not set")
+        url = settings.opencode_base_url.rstrip("/") + "/chat/completions"
+        budget = int(max_tokens or settings.opencode_max_tokens)
+        max_budget = max(budget, int(settings.opencode_max_tokens) * 2)
+        last_reason = ""
+        while True:
+            body = {
+                "model": settings.opencode_model,
+                "messages": [{"role": "system", "content": system_prompt}, *messages],
+                "max_tokens": budget,
+                "temperature": settings.temperature,
+            }
+            if settings.opencode_reasoning_effort:
+                body["reasoning_effort"] = settings.opencode_reasoning_effort
+            payload = json.dumps(body).encode("utf-8")
+            request = urllib.request.Request(
+                url, data=payload, method="POST",
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    # The gateway rejects the default urllib signature (Cloudflare 1010)
+                    # and needs a session id for routing.
+                    "User-Agent": "opencode/1.0",
+                    "x-opencode-session": (
+                        os.environ.get("OPENCODE_SESSION_ID") or f"world-sim-{os.getpid()}"
+                    ),
+                },
+            )
+            with urllib.request.urlopen(request, timeout=settings.opencode_timeout) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            choice = (data.get("choices") or [{}])[0]
+            content = (choice.get("message") or {}).get("content")
+            if content and content.strip():
+                return content.strip()
+            last_reason = str(choice.get("finish_reason") or "unknown")
+            # A reasoning model can spend the whole budget thinking. Retry
+            # once with a larger budget instead of returning an empty answer.
+            if budget >= max_budget:
+                raise RuntimeError(
+                    f"opencode returned empty output (finish={last_reason}, "
+                    f"max_tokens={budget})"
+                )
+            budget = min(max_budget, budget * 2)
+            logger.warning(
+                "opencode returned empty output (finish=%s); retrying with max_tokens=%s",
+                last_reason, budget,
+            )
+
+    async def _opencode_generate(self, system_prompt: str, messages: list[dict],
+                                 max_tokens: int | None = None) -> str:
+        return await asyncio.to_thread(
+            self._opencode_sync, system_prompt, messages, max_tokens
+        )
+
+    async def _try_opencode(self, system_prompt: str, messages: list[dict],
+                            max_tokens: int | None = None) -> str | None:
+        if self.provider_name() != "opencode":
+            return None
+        if not self.opencode_available():
+            logger.warning(
+                "llm_provider=opencode but OPENCODE_GO_API_KEY is not set; "
+                "falling back to local model"
+            )
+            return None
+        try:
+            text = await self._opencode_generate(system_prompt, messages, max_tokens)
+            logger.info(
+                "opencode (%s) response: %d chars", settings.opencode_model, len(text)
+            )
+            return text
+        except Exception as e:
+            logger.warning("opencode generation failed: %s; falling back to local model", e)
+            return None
+
+    def status(self) -> dict:
+        provider = self.provider_name()
+        return {
+            "provider": provider,
+            "jcode_available": self.jcode_available(),
+            "jcode_command": settings.jcode_command,
+            "jcode_model": settings.jcode_model,
+            "opencode_available": self.opencode_available(),
+            "opencode_base_url": settings.opencode_base_url,
+            "opencode_model": settings.opencode_model,
+        }
 
     def _load_model_sync(self, model_path: Path):
         if not model_path.exists():
@@ -136,7 +311,28 @@ class LLMService:
             formatted_messages.append({"role": role, "content": content})
         return formatted_messages
 
+    async def _try_jcode(self, system_prompt: str, messages: list[dict]) -> str | None:
+        if self.provider_name() != "jcode":
+            return None
+        if not self.jcode_available():
+            logger.warning("llm_provider=jcode but '%s' was not found; falling back to local model", settings.jcode_command)
+            return None
+        try:
+            async with self._lock:
+                text = await self._jcode_generate(system_prompt, messages)
+            logger.info("jcode (%s) response: %d chars", settings.jcode_model, len(text))
+            return text
+        except Exception as e:
+            logger.warning("jcode generation failed: %s; falling back to local model", e)
+            return None
+
     async def generate_async(self, system_prompt: str, messages: list[dict], max_tokens: int = None) -> str:
+        jcode_text = await self._try_jcode(system_prompt, messages)
+        if jcode_text is not None:
+            return jcode_text
+        opencode_text = await self._try_opencode(system_prompt, messages, max_tokens)
+        if opencode_text is not None:
+            return opencode_text
         await self._ensure_loaded()
 
         formatted_messages = await self._generate_check(system_prompt, messages)
@@ -151,6 +347,16 @@ class LLMService:
             )
 
     async def generate_stream(self, system_prompt: str, messages: list[dict], max_tokens: int = None, on_delta=None) -> str:
+        jcode_text = await self._try_jcode(system_prompt, messages)
+        if jcode_text is not None:
+            if on_delta:
+                on_delta(jcode_text)
+            return jcode_text
+        opencode_text = await self._try_opencode(system_prompt, messages, max_tokens)
+        if opencode_text is not None:
+            if on_delta:
+                on_delta(opencode_text)
+            return opencode_text
         await self._ensure_loaded()
 
         formatted_messages = await self._generate_check(system_prompt, messages)

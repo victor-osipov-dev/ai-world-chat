@@ -1,0 +1,1113 @@
+{
+  "attribution": {
+    "map": "Natural Earth (public domain) — ne_50m_land, ne_50m_lakes, ne_50m_rivers_lake_centerlines, ne_110m_admin_0_countries",
+    "origin_note": "Omo Kibish (Omo I), Lower Omo Valley, Ethiopia — one of the earliest anatomically modern human fossil sites (~233,000 years old).",
+    "resource_note": "Curated real-world deposits with approximate real coordinates. Quantities are simulation-scale estimates, not economic reserves."
+  },
+  "origin": {
+    "region_code": "omo_kibish",
+    "name": "Omo Kibish, Lower Omo Valley, Ethiopia",
+    "lat": 5.35,
+    "lon": 35.8,
+    "note": "Start of humanity (Out of Africa)."
+  },
+  "calendar": {
+    "start_minute": 360,
+    "start_label": "Year 1, Day 1, 06:00 — Omo Kibish"
+  },
+  "regions": [
+    {
+      "code": "omo_kibish",
+      "name": "Omo Kibish / Lower Omo Valley",
+      "continent": "Africa",
+      "country": "Ethiopia",
+      "lat": 5.35,
+      "lon": 35.8,
+      "biome": "savanna / river valley",
+      "description": "Lower Omo Valley near the Omo Kibish formation, site of the Omo I early Homo sapiens fossils.",
+      "water_access": 0.8,
+      "fertility": 0.55,
+      "source": "Smithsonian Human Origins; Nature (2022) Omo I dating"
+    },
+    {
+      "code": "lake_victoria",
+      "name": "Lake Victoria Basin",
+      "continent": "Africa",
+      "country": "Kenya / Tanzania / Uganda",
+      "lat": -1.0,
+      "lon": 33.0,
+      "biome": "freshwater lake / savanna",
+      "description": "Africa's largest lake and one of the most productive freshwater fisheries in the world.",
+      "water_access": 1.0,
+      "fertility": 0.8,
+      "source": "Natural Earth lakes; FAO fisheries"
+    },
+    {
+      "code": "serengeti",
+      "name": "Serengeti Plain",
+      "continent": "Africa",
+      "country": "Tanzania",
+      "lat": -2.33,
+      "lon": 34.83,
+      "biome": "savanna grassland",
+      "description": "East African savanna famous for large migratory herds.",
+      "water_access": 0.6,
+      "fertility": 0.65,
+      "source": "UNESCO / Natural Earth"
+    },
+    {
+      "code": "ethiopian_highlands",
+      "name": "Ethiopian Highlands",
+      "continent": "Africa",
+      "country": "Ethiopia",
+      "lat": 9.5,
+      "lon": 39.5,
+      "biome": "highland",
+      "description": "High plateau and source of the Blue Nile; early center of plant domestication.",
+      "water_access": 0.7,
+      "fertility": 0.7,
+      "source": "Natural Earth; FAO"
+    },
+    {
+      "code": "afar",
+      "name": "Afar Depression",
+      "continent": "Africa",
+      "country": "Ethiopia / Eritrea / Djibouti",
+      "lat": 11.5,
+      "lon": 41.0,
+      "biome": "desert / salt flats",
+      "description": "Arid rift depression with major salt plains (Danakil).",
+      "water_access": 0.1,
+      "fertility": 0.1,
+      "source": "Natural Earth; USGS"
+    },
+    {
+      "code": "congo_basin",
+      "name": "Congo Basin",
+      "continent": "Africa",
+      "country": "DR Congo / Congo",
+      "lat": 0.0,
+      "lon": 22.0,
+      "biome": "tropical rainforest",
+      "description": "World's second-largest rainforest and major mineral belt.",
+      "water_access": 0.95,
+      "fertility": 0.65,
+      "source": "Natural Earth; USGS Mineral Resources"
+    },
+    {
+      "code": "nile_valley",
+      "name": "Nile Valley",
+      "continent": "Africa",
+      "country": "Egypt / Sudan",
+      "lat": 26.0,
+      "lon": 31.0,
+      "biome": "river valley / desert",
+      "description": "The Nile corridor, a narrow fertile ribbon through the Sahara.",
+      "water_access": 0.8,
+      "fertility": 0.55,
+      "source": "Natural Earth rivers"
+    },
+    {
+      "code": "niger_delta",
+      "name": "Niger Delta",
+      "continent": "Africa",
+      "country": "Nigeria",
+      "lat": 4.8,
+      "lon": 6.5,
+      "biome": "delta / mangrove swamp",
+      "description": "Major oil-producing delta on the Gulf of Guinea.",
+      "water_access": 0.95,
+      "fertility": 0.75,
+      "source": "Natural Earth; USGS"
+    },
+    {
+      "code": "witwatersrand",
+      "name": "Witwatersrand",
+      "continent": "Africa",
+      "country": "South Africa",
+      "lat": -26.2,
+      "lon": 28.0,
+      "biome": "highveld plateau",
+      "description": "Gold-bearing reef and South Africa's industrial heartland.",
+      "water_access": 0.35,
+      "fertility": 0.3,
+      "source": "USGS Mineral Resources"
+    },
+    {
+      "code": "mesopotamia",
+      "name": "Mesopotamia (Tigris–Euphrates)",
+      "continent": "Asia",
+      "country": "Iraq / Syria",
+      "lat": 33.0,
+      "lon": 44.0,
+      "biome": "alluvial plain",
+      "description": "Fertile alluvial plain between the Tigris and Euphrates rivers.",
+      "water_access": 0.85,
+      "fertility": 0.85,
+      "source": "Natural Earth rivers"
+    },
+    {
+      "code": "arabian_desert",
+      "name": "Arabian Peninsula",
+      "continent": "Asia",
+      "country": "Saudi Arabia",
+      "lat": 24.0,
+      "lon": 45.0,
+      "biome": "desert",
+      "description": "Arid peninsula overlying major oil reserves.",
+      "water_access": 0.05,
+      "fertility": 0.05,
+      "source": "Natural Earth; USGS"
+    },
+    {
+      "code": "gangetic_plain",
+      "name": "Indo-Gangetic Plain",
+      "continent": "Asia",
+      "country": "India",
+      "lat": 26.0,
+      "lon": 82.0,
+      "biome": "alluvial plain",
+      "description": "One of the most intensively farmed plains on Earth.",
+      "water_access": 0.8,
+      "fertility": 0.9,
+      "source": "Natural Earth; FAO"
+    },
+    {
+      "code": "yangtze_basin",
+      "name": "Yangtze Basin",
+      "continent": "Asia",
+      "country": "China",
+      "lat": 30.5,
+      "lon": 114.0,
+      "biome": "river basin",
+      "description": "Major river basin and rice-growing region.",
+      "water_access": 0.85,
+      "fertility": 0.8,
+      "source": "Natural Earth rivers; FAO"
+    },
+    {
+      "code": "andes",
+      "name": "Andes",
+      "continent": "South America",
+      "country": "Peru / Chile / Bolivia",
+      "lat": -13.5,
+      "lon": -72.0,
+      "biome": "mountain",
+      "description": "High mountain chain rich in silver and other minerals.",
+      "water_access": 0.5,
+      "fertility": 0.35,
+      "source": "Natural Earth; USGS"
+    },
+    {
+      "code": "amazon_basin",
+      "name": "Amazon Basin",
+      "continent": "South America",
+      "country": "Brazil",
+      "lat": -3.0,
+      "lon": -60.0,
+      "biome": "tropical rainforest",
+      "description": "Largest tropical rainforest, major river and timber/rubber resources.",
+      "water_access": 0.95,
+      "fertility": 0.5,
+      "source": "Natural Earth"
+    },
+    {
+      "code": "great_plains",
+      "name": "North American Great Plains",
+      "continent": "North America",
+      "country": "USA / Canada",
+      "lat": 41.0,
+      "lon": -100.0,
+      "biome": "grassland",
+      "description": "Vast fertile grassland and grain belt.",
+      "water_access": 0.5,
+      "fertility": 0.75,
+      "source": "Natural Earth; FAO"
+    },
+    {
+      "code": "pilbara",
+      "name": "Pilbara",
+      "continent": "Oceania",
+      "country": "Australia",
+      "lat": -22.5,
+      "lon": 118.0,
+      "biome": "semi-arid scrubland",
+      "description": "Iron-ore-rich craton in Western Australia.",
+      "water_access": 0.15,
+      "fertility": 0.1,
+      "source": "USGS Mineral Resources"
+    },
+    {
+      "code": "siberia",
+      "name": "West Siberian Plain",
+      "continent": "Asia",
+      "country": "Russia",
+      "lat": 58.0,
+      "lon": 75.0,
+      "biome": "taiga / wetland",
+      "description": "Vast boreal forest and wetland plain.",
+      "water_access": 0.8,
+      "fertility": 0.25,
+      "source": "Natural Earth"
+    }
+  ],
+  "deposits": [
+    {
+      "name": "Omo River fish stock",
+      "region_code": "omo_kibish",
+      "resource_type": "fish",
+      "unit": "kg",
+      "initial_quantity": 8000,
+      "renewable": true,
+      "regen_per_day": 30,
+      "lat": 5.12,
+      "lon": 35.92,
+      "real_world_place": "Omo River, Lower Omo Valley, Ethiopia",
+      "source": "Natural Earth rivers; regional fishery estimate (simulation-scale)"
+    },
+    {
+      "name": "Omo Kibish local atmosphere",
+      "region_code": "omo_kibish",
+      "resource_type": "air",
+      "unit": "kg",
+      "initial_quantity": 1000000000000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": 5.35,
+      "lon": 35.8,
+      "real_world_place": "Lower Omo Valley atmosphere, Omo Kibish, Ethiopia",
+      "source": "US Standard Atmosphere / NASA Earth Fact Sheet dry-air composition (~78% N2, 21% O2, 0.9% Ar by volume); local atmospheric stock is a simulation-scale 1e12 kg parcel"
+    },
+    {
+      "name": "Lower Omo savanna game",
+      "region_code": "omo_kibish",
+      "resource_type": "wild_game",
+      "unit": "kg",
+      "initial_quantity": 4000,
+      "renewable": true,
+      "regen_per_day": 20,
+      "lat": 5.55,
+      "lon": 35.72,
+      "real_world_place": "Lower Omo Valley savanna, Ethiopia",
+      "source": "Regional savanna biomass estimate (simulation-scale)"
+    },
+    {
+      "name": "Omo River drinking water",
+      "region_code": "omo_kibish",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 200000,
+      "renewable": true,
+      "regen_per_day": 5000,
+      "lat": 5.3,
+      "lon": 35.85,
+      "real_world_place": "Omo River, Ethiopia",
+      "source": "Natural Earth rivers"
+    },
+    {
+      "name": "East African Rift obsidian",
+      "region_code": "omo_kibish",
+      "resource_type": "obsidian",
+      "unit": "kg",
+      "initial_quantity": 3000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": 5.6,
+      "lon": 36.4,
+      "real_world_place": "East African Rift volcanic fields, southern Ethiopia",
+      "source": "USGS; archaeological obsidian sourcing studies"
+    },
+    {
+      "name": "Omo savanna medicinal plants",
+      "region_code": "omo_kibish",
+      "resource_type": "medicinal_plants",
+      "unit": "kg",
+      "initial_quantity": 2000,
+      "renewable": true,
+      "regen_per_day": 10,
+      "lat": 5.45,
+      "lon": 35.9,
+      "real_world_place": "Lower Omo Valley, Ethiopia",
+      "source": "Ethnobotanical surveys (simulation-scale)"
+    },
+    {
+      "name": "Omo Riverine woodland wood",
+      "region_code": "omo_kibish",
+      "resource_type": "timber",
+      "unit": "m3",
+      "initial_quantity": 120,
+      "renewable": true,
+      "regen_per_day": 0.15,
+      "lat": 5.42,
+      "lon": 35.78,
+      "real_world_place": "Lower Omo Valley riparian woodland, Ethiopia",
+      "source": "Ecology of the Omo-Turkana basin riparian woodland (simulation-scale standing deadwood/coppice stock)"
+    },
+    {
+      "name": "Omo Riverbank reed and palm fiber",
+      "region_code": "omo_kibish",
+      "resource_type": "plant_fiber",
+      "unit": "kg",
+      "initial_quantity": 600,
+      "renewable": true,
+      "regen_per_day": 1.0,
+      "lat": 5.31,
+      "lon": 35.84,
+      "real_world_place": "Omo River floodplain, Ethiopia",
+      "source": "Riparian reed and doum-palm bast availability; ethnographic/ecological estimate (simulation-scale)"
+    },
+    {
+      "name": "Omo River bed cobbles",
+      "region_code": "omo_kibish",
+      "resource_type": "cobble",
+      "unit": "kg",
+      "initial_quantity": 50000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": 5.3,
+      "lon": 35.85,
+      "real_world_place": "Omo River bed, Lower Omo Valley, Ethiopia",
+      "source": "Alluvial cobbles in the Omo River channel (simulation-scale stock)"
+    },
+    {
+      "name": "Omo River floodplain clay",
+      "region_code": "omo_kibish",
+      "resource_type": "clay",
+      "unit": "kg",
+      "initial_quantity": 50000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": 5.33,
+      "lon": 35.83,
+      "real_world_place": "Omo River floodplain, Lower Omo Valley, Ethiopia",
+      "source": "Alluvial floodplain clay deposits of the lower Omo River (simulation-scale stock)"
+    },
+    {
+      "name": "Lake Victoria fishery",
+      "region_code": "lake_victoria",
+      "resource_type": "fish",
+      "unit": "kg",
+      "initial_quantity": 50000,
+      "renewable": true,
+      "regen_per_day": 120,
+      "lat": -1.0,
+      "lon": 33.0,
+      "real_world_place": "Lake Victoria",
+      "source": "Natural Earth lakes; FAO"
+    },
+    {
+      "name": "Serengeti migratory herds",
+      "region_code": "serengeti",
+      "resource_type": "wild_game",
+      "unit": "kg",
+      "initial_quantity": 30000,
+      "renewable": true,
+      "regen_per_day": 150,
+      "lat": -2.33,
+      "lon": 34.83,
+      "real_world_place": "Serengeti National Park, Tanzania",
+      "source": "UNESCO; simulation-scale estimate"
+    },
+    {
+      "name": "Ethiopian Highlands grain",
+      "region_code": "ethiopian_highlands",
+      "resource_type": "grain",
+      "unit": "kg",
+      "initial_quantity": 12000,
+      "renewable": true,
+      "regen_per_day": 100,
+      "lat": 9.5,
+      "lon": 39.5,
+      "real_world_place": "Ethiopian Highlands",
+      "source": "FAO; simulation-scale estimate"
+    },
+    {
+      "name": "Ethiopian highlands coal (Delbi-Moye basin)",
+      "region_code": "ethiopian_highlands",
+      "resource_type": "coal",
+      "unit": "kg",
+      "initial_quantity": 2000000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": 8.2,
+      "lon": 36.2,
+      "real_world_place": "Delbi-Moye coal basin, southwestern Ethiopia",
+      "source": "Geological Survey of Ethiopia / USGS coal occurrence data (simulation-scale stock)"
+    },
+    {
+      "name": "Ethiopian highlands limestone",
+      "region_code": "ethiopian_highlands",
+      "resource_type": "limestone",
+      "unit": "kg",
+      "initial_quantity": 5000000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": 9.2,
+      "lon": 38.8,
+      "real_world_place": "Ethiopian Highlands limestone formations",
+      "source": "USGS Minerals Yearbook: Ethiopia, cement raw materials (simulation-scale stock)"
+    },
+    {
+      "name": "Ethiopian highland ash forest",
+      "region_code": "ethiopian_highlands",
+      "resource_type": "ash_timber",
+      "unit": "kg",
+      "initial_quantity": 500000,
+      "renewable": true,
+      "regen_per_day": 300,
+      "lat": 9.4,
+      "lon": 39.2,
+      "real_world_place": "Ethiopian Highlands Afromontane forest (Fraxinus abyssinica)",
+      "source": "FAO Afromontane forest inventory / Fraxinus abyssinica occurrence (simulation-scale standing stock)"
+    },
+    {
+      "name": "Ethiopian highland flax fields",
+      "region_code": "ethiopian_highlands",
+      "resource_type": "flax_seed",
+      "unit": "kg",
+      "initial_quantity": 20000,
+      "renewable": true,
+      "regen_per_day": 50,
+      "lat": 9.6,
+      "lon": 38.9,
+      "real_world_place": "Ethiopian Highlands flax-growing areas (Linum usitatissimum)",
+      "source": "FAO/agricultural statistics for Ethiopian highland flax (simulation-scale stock)"
+    },
+    {
+      "name": "Danakil salt flats",
+      "region_code": "afar",
+      "resource_type": "salt",
+      "unit": "kg",
+      "initial_quantity": 100000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": 14.0,
+      "lon": 40.5,
+      "real_world_place": "Danakil Depression, Afar, Ethiopia",
+      "source": "USGS; Natural Earth"
+    },
+    {
+      "name": "Congo Basin timber",
+      "region_code": "congo_basin",
+      "resource_type": "timber",
+      "unit": "m3",
+      "initial_quantity": 200000,
+      "renewable": true,
+      "regen_per_day": 150,
+      "lat": 0.0,
+      "lon": 22.0,
+      "real_world_place": "Congo Basin rainforest",
+      "source": "Natural Earth; simulation-scale estimate"
+    },
+    {
+      "name": "Congo cobalt belt",
+      "region_code": "congo_basin",
+      "resource_type": "cobalt",
+      "unit": "kg",
+      "initial_quantity": 50000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": -10.5,
+      "lon": 25.5,
+      "real_world_place": "Katanga Copperbelt, DR Congo",
+      "source": "USGS Mineral Resources"
+    },
+    {
+      "name": "Congo copper belt",
+      "region_code": "congo_basin",
+      "resource_type": "copper",
+      "unit": "kg",
+      "initial_quantity": 80000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": -11.0,
+      "lon": 26.0,
+      "real_world_place": "Katanga Copperbelt, DR Congo",
+      "source": "USGS Mineral Resources"
+    },
+    {
+      "name": "Congo diamonds",
+      "region_code": "congo_basin",
+      "resource_type": "diamonds",
+      "unit": "carat",
+      "initial_quantity": 5000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": -4.3,
+      "lon": 20.5,
+      "real_world_place": "Kasai region, DR Congo",
+      "source": "USGS Mineral Resources"
+    },
+    {
+      "name": "Nile fishery",
+      "region_code": "nile_valley",
+      "resource_type": "fish",
+      "unit": "kg",
+      "initial_quantity": 25000,
+      "renewable": true,
+      "regen_per_day": 80,
+      "lat": 26.0,
+      "lon": 31.0,
+      "real_world_place": "Nile River, Egypt/Sudan",
+      "source": "Natural Earth rivers"
+    },
+    {
+      "name": "Nile Valley grain",
+      "region_code": "nile_valley",
+      "resource_type": "grain",
+      "unit": "kg",
+      "initial_quantity": 40000,
+      "renewable": true,
+      "regen_per_day": 120,
+      "lat": 27.0,
+      "lon": 31.0,
+      "real_world_place": "Nile Valley, Egypt",
+      "source": "FAO; simulation-scale estimate"
+    },
+    {
+      "name": "Niger Delta oil",
+      "region_code": "niger_delta",
+      "resource_type": "oil",
+      "unit": "barrel",
+      "initial_quantity": 500000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": 4.8,
+      "lon": 6.5,
+      "real_world_place": "Niger Delta, Nigeria",
+      "source": "USGS; EIA"
+    },
+    {
+      "name": "Witwatersrand gold",
+      "region_code": "witwatersrand",
+      "resource_type": "gold",
+      "unit": "kg",
+      "initial_quantity": 60000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": -26.2,
+      "lon": 28.0,
+      "real_world_place": "Witwatersrand Basin, South Africa",
+      "source": "USGS Mineral Resources"
+    },
+    {
+      "name": "Mesopotamian grain",
+      "region_code": "mesopotamia",
+      "resource_type": "grain",
+      "unit": "kg",
+      "initial_quantity": 60000,
+      "renewable": true,
+      "regen_per_day": 180,
+      "lat": 33.0,
+      "lon": 44.0,
+      "real_world_place": "Tigris–Euphrates alluvial plain, Iraq",
+      "source": "FAO; simulation-scale estimate"
+    },
+    {
+      "name": "Mesopotamian water",
+      "region_code": "mesopotamia",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 300000,
+      "renewable": true,
+      "regen_per_day": 4000,
+      "lat": 33.2,
+      "lon": 43.8,
+      "real_world_place": "Tigris and Euphrates rivers, Iraq",
+      "source": "Natural Earth rivers"
+    },
+    {
+      "name": "Arabian Peninsula oil",
+      "region_code": "arabian_desert",
+      "resource_type": "oil",
+      "unit": "barrel",
+      "initial_quantity": 800000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": 25.0,
+      "lon": 49.5,
+      "real_world_place": "Eastern Arabian Peninsula (Ghawar field area), Saudi Arabia",
+      "source": "USGS; EIA"
+    },
+    {
+      "name": "Indo-Gangetic rice",
+      "region_code": "gangetic_plain",
+      "resource_type": "grain",
+      "unit": "kg",
+      "initial_quantity": 90000,
+      "renewable": true,
+      "regen_per_day": 250,
+      "lat": 26.0,
+      "lon": 82.0,
+      "real_world_place": "Indo-Gangetic Plain, India",
+      "source": "FAO; simulation-scale estimate"
+    },
+    {
+      "name": "Yangtze rice",
+      "region_code": "yangtze_basin",
+      "resource_type": "grain",
+      "unit": "kg",
+      "initial_quantity": 85000,
+      "renewable": true,
+      "regen_per_day": 240,
+      "lat": 30.5,
+      "lon": 114.0,
+      "real_world_place": "Yangtze River Basin, China",
+      "source": "FAO; simulation-scale estimate"
+    },
+    {
+      "name": "Andean silver",
+      "region_code": "andes",
+      "resource_type": "silver",
+      "unit": "kg",
+      "initial_quantity": 70000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": -19.6,
+      "lon": -65.7,
+      "real_world_place": "Cerro Rico, Potosí, Bolivia",
+      "source": "USGS Mineral Resources"
+    },
+    {
+      "name": "Amazon rubber",
+      "region_code": "amazon_basin",
+      "resource_type": "rubber",
+      "unit": "kg",
+      "initial_quantity": 30000,
+      "renewable": true,
+      "regen_per_day": 100,
+      "lat": -3.0,
+      "lon": -60.0,
+      "real_world_place": "Amazon Basin, Brazil",
+      "source": "Natural Earth; simulation-scale estimate"
+    },
+    {
+      "name": "Amazon timber",
+      "region_code": "amazon_basin",
+      "resource_type": "timber",
+      "unit": "m3",
+      "initial_quantity": 300000,
+      "renewable": true,
+      "regen_per_day": 200,
+      "lat": -4.0,
+      "lon": -62.0,
+      "real_world_place": "Amazon rainforest, Brazil",
+      "source": "Natural Earth; simulation-scale estimate"
+    },
+    {
+      "name": "Great Plains grain",
+      "region_code": "great_plains",
+      "resource_type": "grain",
+      "unit": "kg",
+      "initial_quantity": 80000,
+      "renewable": true,
+      "regen_per_day": 220,
+      "lat": 41.0,
+      "lon": -100.0,
+      "real_world_place": "Great Plains, USA",
+      "source": "FAO; simulation-scale estimate"
+    },
+    {
+      "name": "Pilbara iron ore",
+      "region_code": "pilbara",
+      "resource_type": "iron",
+      "unit": "kg",
+      "initial_quantity": 300000,
+      "renewable": false,
+      "regen_per_day": 0,
+      "lat": -22.5,
+      "lon": 118.0,
+      "real_world_place": "Hamersley Range, Pilbara, Western Australia",
+      "source": "USGS Mineral Resources"
+    },
+    {
+      "name": "West Siberian timber",
+      "region_code": "siberia",
+      "resource_type": "timber",
+      "unit": "m3",
+      "initial_quantity": 500000,
+      "renewable": true,
+      "regen_per_day": 180,
+      "lat": 58.0,
+      "lon": 75.0,
+      "real_world_place": "West Siberian Plain, Russia",
+      "source": "Natural Earth; simulation-scale estimate"
+    },
+    {
+      "name": "Lake Victoria fresh water",
+      "region_code": "lake_victoria",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 500000,
+      "renewable": true,
+      "regen_per_day": 5000,
+      "lat": -1.0,
+      "lon": 33.0,
+      "real_world_place": "Lake Victoria, East Africa",
+      "source": "Natural Earth lakes; simulation-scale freshwater estimate"
+    },
+    {
+      "name": "Serengeti seasonal rivers water",
+      "region_code": "serengeti",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 80000,
+      "renewable": true,
+      "regen_per_day": 2000,
+      "lat": -2.33,
+      "lon": 34.83,
+      "real_world_place": "Serengeti Plain rivers and waterholes, Tanzania",
+      "source": "Natural Earth rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Lake Tana / Blue Nile headwaters",
+      "region_code": "ethiopian_highlands",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 150000,
+      "renewable": true,
+      "regen_per_day": 4000,
+      "lat": 9.5,
+      "lon": 39.5,
+      "real_world_place": "Lake Tana, Ethiopian Highlands",
+      "source": "Natural Earth lakes and rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Congo River fresh water",
+      "region_code": "congo_basin",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 400000,
+      "renewable": true,
+      "regen_per_day": 6000,
+      "lat": 0.0,
+      "lon": 22.0,
+      "real_world_place": "Congo River, Congo Basin",
+      "source": "Natural Earth rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Congo River fishery",
+      "region_code": "congo_basin",
+      "resource_type": "fish",
+      "unit": "kg",
+      "initial_quantity": 30000,
+      "renewable": true,
+      "regen_per_day": 120,
+      "lat": 0.0,
+      "lon": 22.0,
+      "real_world_place": "Congo River, Congo Basin",
+      "source": "FAO inland fisheries; simulation-scale estimate"
+    },
+    {
+      "name": "Nile River fresh water",
+      "region_code": "nile_valley",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 200000,
+      "renewable": true,
+      "regen_per_day": 5000,
+      "lat": 26.0,
+      "lon": 31.0,
+      "real_world_place": "Nile River, Egypt/Sudan",
+      "source": "Natural Earth rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Niger Delta fresh water",
+      "region_code": "niger_delta",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 150000,
+      "renewable": true,
+      "regen_per_day": 4000,
+      "lat": 4.8,
+      "lon": 6.5,
+      "real_world_place": "Niger River delta, Nigeria",
+      "source": "Natural Earth rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Niger Delta fishery",
+      "region_code": "niger_delta",
+      "resource_type": "fish",
+      "unit": "kg",
+      "initial_quantity": 12000,
+      "renewable": true,
+      "regen_per_day": 60,
+      "lat": 4.8,
+      "lon": 6.5,
+      "real_world_place": "Niger Delta, Gulf of Guinea",
+      "source": "FAO fisheries; simulation-scale estimate"
+    },
+    {
+      "name": "Ganges river water",
+      "region_code": "gangetic_plain",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 250000,
+      "renewable": true,
+      "regen_per_day": 5000,
+      "lat": 26.0,
+      "lon": 82.0,
+      "real_world_place": "Ganges River, Indo-Gangetic Plain",
+      "source": "Natural Earth rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Yangtze river water",
+      "region_code": "yangtze_basin",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 300000,
+      "renewable": true,
+      "regen_per_day": 6000,
+      "lat": 30.5,
+      "lon": 114.0,
+      "real_world_place": "Yangtze River, China",
+      "source": "Natural Earth rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Andean river and glacial water",
+      "region_code": "andes",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 120000,
+      "renewable": true,
+      "regen_per_day": 2500,
+      "lat": -13.5,
+      "lon": -72.0,
+      "real_world_place": "Andes mountain rivers, South America",
+      "source": "Natural Earth rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Amazon River fresh water",
+      "region_code": "amazon_basin",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 500000,
+      "renewable": true,
+      "regen_per_day": 8000,
+      "lat": -3.0,
+      "lon": -60.0,
+      "real_world_place": "Amazon River, South America",
+      "source": "Natural Earth rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Amazon River fishery",
+      "region_code": "amazon_basin",
+      "resource_type": "fish",
+      "unit": "kg",
+      "initial_quantity": 40000,
+      "renewable": true,
+      "regen_per_day": 160,
+      "lat": -3.0,
+      "lon": -60.0,
+      "real_world_place": "Amazon River, South America",
+      "source": "FAO inland fisheries; simulation-scale estimate"
+    },
+    {
+      "name": "Great Plains aquifer and river water",
+      "region_code": "great_plains",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 180000,
+      "renewable": true,
+      "regen_per_day": 2500,
+      "lat": 41.0,
+      "lon": -100.0,
+      "real_world_place": "Ogallala aquifer / Great Plains rivers, North America",
+      "source": "USGS; simulation-scale estimate"
+    },
+    {
+      "name": "Siberian river water",
+      "region_code": "siberia",
+      "resource_type": "water",
+      "unit": "liter",
+      "initial_quantity": 250000,
+      "renewable": true,
+      "regen_per_day": 4000,
+      "lat": 58.0,
+      "lon": 75.0,
+      "real_world_place": "Ob/Yenisei/Lena river systems, Siberia",
+      "source": "Natural Earth rivers; simulation-scale estimate"
+    },
+    {
+      "name": "Siberian taiga game",
+      "region_code": "siberia",
+      "resource_type": "wild_game",
+      "unit": "kg",
+      "initial_quantity": 15000,
+      "renewable": true,
+      "regen_per_day": 30,
+      "lat": 58.0,
+      "lon": 75.0,
+      "real_world_place": "Siberian taiga, Russia",
+      "source": "Regional wildlife estimate (simulation-scale)"
+    }
+  ],
+  "initial_humans": [
+    {
+      "name": "Aya",
+      "sex": "female",
+      "age_years": 24,
+      "skills": {
+        "foraging": 0.55,
+        "hunting": 0.35,
+        "toolmaking": 0.4
+      }
+    },
+    {
+      "name": "Kato",
+      "sex": "male",
+      "age_years": 29,
+      "skills": {
+        "foraging": 0.45,
+        "hunting": 0.6,
+        "toolmaking": 0.5
+      }
+    },
+    {
+      "name": "Nia",
+      "sex": "female",
+      "age_years": 19,
+      "skills": {
+        "foraging": 0.5,
+        "hunting": 0.25,
+        "toolmaking": 0.35
+      }
+    },
+    {
+      "name": "Omo",
+      "sex": "male",
+      "age_years": 34,
+      "skills": {
+        "foraging": 0.4,
+        "hunting": 0.55,
+        "toolmaking": 0.6
+      }
+    },
+    {
+      "name": "Zuri",
+      "sex": "female",
+      "age_years": 27,
+      "skills": {
+        "foraging": 0.65,
+        "hunting": 0.3,
+        "toolmaking": 0.3
+      }
+    },
+    {
+      "name": "Tafari",
+      "sex": "male",
+      "age_years": 22,
+      "skills": {
+        "foraging": 0.4,
+        "hunting": 0.5,
+        "toolmaking": 0.45
+      }
+    },
+    {
+      "name": "Mala",
+      "sex": "female",
+      "age_years": 31,
+      "skills": {
+        "foraging": 0.6,
+        "hunting": 0.35,
+        "toolmaking": 0.4
+      }
+    },
+    {
+      "name": "Baraka",
+      "sex": "male",
+      "age_years": 26,
+      "skills": {
+        "foraging": 0.45,
+        "hunting": 0.65,
+        "toolmaking": 0.4
+      }
+    },
+    {
+      "name": "Imani",
+      "sex": "female",
+      "age_years": 18,
+      "skills": {
+        "foraging": 0.55,
+        "hunting": 0.2,
+        "toolmaking": 0.3
+      }
+    },
+    {
+      "name": "Juma",
+      "sex": "male",
+      "age_years": 38,
+      "skills": {
+        "foraging": 0.5,
+        "hunting": 0.5,
+        "toolmaking": 0.65
+      }
+    },
+    {
+      "name": "Sanaa",
+      "sex": "female",
+      "age_years": 23,
+      "skills": {
+        "foraging": 0.6,
+        "hunting": 0.3,
+        "toolmaking": 0.35
+      }
+    },
+    {
+      "name": "Kito",
+      "sex": "male",
+      "age_years": 20,
+      "skills": {
+        "foraging": 0.45,
+        "hunting": 0.45,
+        "toolmaking": 0.4
+      }
+    }
+  ],
+  "starting_inventory": {
+    "food": {
+      "amount": 5,
+      "unit": "kg"
+    },
+    "water": {
+      "amount": 10,
+      "unit": "liter"
+    },
+    "stone_tools": {
+      "amount": 1,
+      "unit": "set"
+    }
+  },
+  "default_schedule": [
+    {
+      "activity": "sleep",
+      "start_hour": 22,
+      "hours": 8
+    },
+    {
+      "activity": "foraging",
+      "start_hour": 6,
+      "hours": 4
+    },
+    {
+      "activity": "social",
+      "start_hour": 10,
+      "hours": 1
+    },
+    {
+      "activity": "crafting",
+      "start_hour": 11,
+      "hours": 3
+    },
+    {
+      "activity": "foraging",
+      "start_hour": 14,
+      "hours": 4
+    },
+    {
+      "activity": "rest",
+      "start_hour": 18,
+      "hours": 4
+    }
+  ]
+}

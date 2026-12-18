@@ -2,6 +2,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 from sqlalchemy import event
 from app.models.models import Base
 from app.core.config import settings
+from app.core.migrator import run_migrations
 from pathlib import Path
 
 
@@ -26,6 +27,7 @@ async def init_db():
     Path("data").mkdir(exist_ok=True)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    await run_migrations(engine)
 
 
 async def get_session():

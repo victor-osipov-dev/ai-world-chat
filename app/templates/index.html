@@ -704,6 +704,85 @@
         </div>
         
         <div class="panel info-panel">
+            <div id="world-panel">
+                <div class="panel-title">Real Earth Simulation</div>
+                <div class="stat-card">
+                    <div class="stat-value" id="world-clock" style="font-size:13px">Loading…</div>
+                    <div class="stat-label">Simulation Time</div>
+                </div>
+                <canvas id="world-map" width="536" height="268"
+                    style="width:100%;height:auto;background:#0a0a12;border:1px solid #1a1a2e;border-radius:4px;display:block;margin-bottom:8px"></canvas>
+                <div style="font-size:10px;color:#888;line-height:1.4;margin-bottom:8px">
+                    <div>Origin: <span id="world-origin">—</span></div>
+                    <div id="world-counts"></div>
+                    <div id="world-conservation"></div>
+                </div>
+                <div style="display:flex;gap:6px;margin-bottom:8px">
+                    <button onclick="advanceWorld(60)">+1h</button>
+                    <button onclick="advanceWorld(1440)">+1 day</button>
+                </div>
+                <div class="info-label">Humans under controllers</div>
+                <div id="world-humans" style="font-size:10px;color:#aaa;line-height:1.5"></div>
+                <div class="info-label" style="margin-top:8px">Personal goals (survive + realism)</div>
+                <div id="world-personal-goals" style="font-size:10px;color:#aaa;line-height:1.5">Loading…</div>
+                <div class="info-label" style="margin-top:8px">Controller event journal</div>
+                <div style="display:flex;gap:4px;align-items:center;margin-bottom:3px">
+                    <select id="world-journal-agent" onchange="loadEventJournal()"
+                        style="font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px;flex:1;min-width:0"></select>
+                    <select id="world-journal-status" onchange="loadEventJournal()"
+                        style="font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px">
+                        <option value="pending">pending</option>
+                        <option value="all">all</option>
+                        <option value="processed">processed</option>
+                    </select>
+                    <button onclick="ackControllerEvents()" style="font-size:10px;padding:2px 6px">Ack pending</button>
+                </div>
+                <div id="world-event-journal" style="font-size:10px;color:#aaa;line-height:1.45;max-height:140px;overflow:auto">Loading...</div>
+                <div class="info-label" style="margin-top:8px">Loans &amp; trades</div>
+                <div id="world-agreements" style="font-size:10px;color:#aaa;line-height:1.5"></div>
+                <div class="info-label" style="margin-top:8px">Markets &amp; news</div>
+                <div id="world-markets" style="font-size:10px;color:#aaa;line-height:1.5">Loading…</div>
+                <div style="display:flex;gap:4px;align-items:center;margin-top:3px">
+                    <input id="world-news-headline" placeholder="headline" maxlength="200"
+                        style="font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px;flex:1;min-width:0">
+                    <select id="world-news-resource" style="font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px">
+                        <option value="">all</option>
+                    </select>
+                    <input id="world-news-sentiment" type="number" min="-1" max="1" step="0.1" value="-0.5"
+                        style="width:38px;font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px">
+                    <button onclick="publishNews()" style="font-size:10px;padding:2px 6px">News</button>
+                </div>
+                <div id="world-news-status" style="font-size:10px;color:#888;margin-bottom:4px"></div>
+                <div class="info-label" style="margin-top:8px">Androids (energy-bounded labor)</div>
+                <div id="world-androids" style="font-size:10px;color:#aaa;line-height:1.5">Loading…</div>
+                <div style="display:flex;gap:4px;align-items:center;margin-top:3px">
+                    <button onclick="spawnAndroid()" style="font-size:10px;padding:2px 6px">Build android for pool controller</button>
+                </div>
+                <div id="world-android-status" style="font-size:10px;color:#888;margin-bottom:4px"></div>
+                <div class="info-label" style="margin-top:8px">Parameters (value · unit · source)</div>
+                <select id="world-param-group" onchange="loadParameters()"
+                    style="font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px;margin-bottom:3px"></select>
+                <div id="world-parameters" style="font-size:10px;color:#aaa;line-height:1.45;max-height:180px;overflow:auto">Loading…</div>
+                <div class="info-label" style="margin-top:8px">Population metrics</div>
+                <div id="world-metrics" style="font-size:10px;color:#aaa;line-height:1.5">Loading…</div>
+                <div class="info-label" style="margin-top:8px">Grow controller pool (2–100 humans)</div>
+                <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+                    <select id="world-pool-agent" style="font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px;flex:1"></select>
+                    <input id="world-pool-size" type="number" min="2" max="100" value="10"
+                        style="width:52px;font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px">
+                    <button onclick="applyPoolSize()" style="font-size:10px;padding:2px 6px">Apply</button>
+                </div>
+                <div id="world-pool-status" style="font-size:10px;color:#888;margin-bottom:4px"></div>
+                <div class="info-label" style="margin-top:8px">Scenario experiment (what-if)</div>
+                <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+                    <select id="world-scenario" style="font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px;flex:1"></select>
+                    <input id="world-scenario-days" type="number" min="1" max="60" value="7"
+                        style="width:40px;font-size:10px;background:#12121e;color:#ddd;border:1px solid #222;border-radius:3px;padding:2px">
+                    <button onclick="runScenarioExperiment()" style="font-size:10px;padding:2px 6px">Run</button>
+                </div>
+                <div id="world-scenario-status" style="font-size:10px;color:#888;margin-bottom:4px"></div>
+            </div>
+
             <div id="world-info">
                 <div class="panel-title">World Statistics</div>
                 <div class="model-select">
@@ -783,6 +862,11 @@
                     <div class="info-label">Partners</div>
                     <div class="info-value" id="detail-partners">0</div>
                 </div>
+                
+                <div class="info-section">
+                    <div class="info-label">Personal Goals</div>
+                    <div id="detail-goals"></div>
+                </div>                
                 
                 <div class="info-section">
                     <div class="info-label">Programs</div>
@@ -884,6 +968,7 @@
                     <div class="program-tools">
                         <button onclick="runProgram(${p.id}, this)">▶ Run</button>
                         <button onclick="toggleProgramRuns(${p.id}, this)">Runs</button>
+                        <button onclick="toggleProgramVersions(${p.id}, this)">Versions</button>
                     </div>
                     <div class="program-run-area" id="run-area-${p.id}"></div>
                 </div>
@@ -892,6 +977,7 @@
 
         async function runProgram(id, btn) {
             const area = document.getElementById('run-area-' + id);
+            area.dataset.mode = 'run';
             const old = btn.textContent;
             btn.textContent = 'Running…';
             btn.disabled = true;
@@ -916,10 +1002,11 @@
 
         async function toggleProgramRuns(id, btn) {
             const area = document.getElementById('run-area-' + id);
-            if (area.style.display === 'block') {
+            if (area.style.display === 'block' && area.dataset.mode === 'runs') {
                 area.style.display = 'none';
                 return;
             }
+            area.dataset.mode = 'runs';
             area.style.display = 'block';
             area.innerHTML = '<div class="run-summary">Loading runs…</div>';
             try {
@@ -930,6 +1017,100 @@
                     : '<div class="run-summary">No runs yet.</div>';
             } catch (e) {
                 area.innerHTML = '<div class="run-summary error">Failed to load runs</div>';
+            }
+        }
+
+        async function toggleProgramVersions(id, btn) {
+            const area = document.getElementById('run-area-' + id);
+            if (area.style.display === 'block' && area.dataset.mode === 'versions') {
+                area.style.display = 'none';
+                return;
+            }
+            area.dataset.mode = 'versions';
+            area.style.display = 'block';
+            await loadProgramVersions(id, area);
+        }
+
+        async function loadProgramVersions(id, area) {
+            area.innerHTML = '<div class="run-summary">Loading versions…</div>';
+            try {
+                const res = await fetch('/api/programs/' + id + '/versions');
+                const versions = await res.json();
+                if (!res.ok) {
+                    area.innerHTML = '<div class="run-summary error">' + escapeHtml(versions.detail || 'Failed to load versions') + '</div>';
+                    return;
+                }
+                if (!versions.length) {
+                    area.innerHTML = '<div class="run-summary">No versions recorded.</div>';
+                    return;
+                }
+                const firstVersion = versions[0].version;
+                const signer = (typeof selectedAgent !== 'undefined' && selectedAgent) ? selectedAgent : null;
+                const list = versions.slice().reverse().map(v => {
+                    const signers = (v.signed_by || []);
+                    const signBadge = signers.length
+                        ? `<span style="color:#4ade80">✔ signed by ${escapeHtml(signers.join(', '))}</span>`
+                        : `<span style="color:#777">unsigned</span>`;
+                    const canSign = signer && !signers.includes(signer.name);
+                    return `
+                    <div style="font-size:11px;margin:2px 0">
+                        <b>v${v.version}</b> · ${escapeHtml((v.sha256 || '').slice(0, 10))} ·
+                        ${v.created_at ? new Date(v.created_at).toLocaleString() : ''}
+                        ${v.change_note ? ' · ' + escapeHtml(v.change_note) : ''}
+                        <div>${signBadge}
+                        ${canSign ? `<button style="font-size:10px;padding:1px 5px;margin-left:4px" onclick="signProgramVersion(${id}, ${v.version})">Sign as ${escapeHtml(signer.name)}</button>` : ''}
+                        ${v.version > firstVersion ? `<button style="font-size:10px;padding:1px 5px;margin-left:4px" onclick="loadProgramDiff(${id}, ${v.version})">Diff</button>` : ''}
+                        </div>
+                    </div>`;
+                }).join('');
+                area.innerHTML = list + '<div id="diff-area-' + id + '"></div>';
+                await loadProgramDiff(id, versions[versions.length - 1].version);
+            } catch (e) {
+                area.innerHTML = '<div class="run-summary error">Failed to load versions</div>';
+            }
+        }
+
+        async function signProgramVersion(id, version) {
+            if (typeof selectedAgent === 'undefined' || !selectedAgent) {
+                alert('Select an agent first.');
+                return;
+            }
+            const note = prompt(`Signature note for v${version} (optional):`, '') || '';
+            try {
+                const res = await fetch(`/api/programs/${id}/versions/${version}/sign`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ agent_id: selectedAgent.id, note })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    alert(data.detail || 'Failed to sign version');
+                    return;
+                }
+                const area = document.getElementById('run-area-' + id);
+                if (area && area.dataset.mode === 'versions') await loadProgramVersions(id, area);
+            } catch (e) {
+                alert('Failed to sign version');
+            }
+        }
+
+        async function loadProgramDiff(id, toVersion) {
+            const diffArea = document.getElementById('diff-area-' + id);
+            if (!diffArea) return;
+            diffArea.innerHTML = '<div class="run-summary">Loading diff…</div>';
+            try {
+                const res = await fetch(`/api/programs/${id}/versions/diff?to_version=${toVersion}`);
+                const d = await res.json();
+                if (!res.ok) {
+                    diffArea.innerHTML = '<div class="run-summary error">' + escapeHtml(d.detail || 'Failed to load diff') + '</div>';
+                    return;
+                }
+                const stats = d.stats || {};
+                const head = d.summary + ' (+' + (stats.added || 0) + '/-' + (stats.removed || 0) + ' lines)';
+                diffArea.innerHTML = `<div class="run-summary">${escapeHtml(head)}</div>` +
+                    `<pre class="run-output" style="white-space:pre-wrap">${escapeHtml(d.diff || '(no code changes)')}</pre>`;
+            } catch (e) {
+                diffArea.innerHTML = '<div class="run-summary error">Failed to load diff</div>';
             }
         }
 
@@ -1178,6 +1359,15 @@
             renderDetailStatus(selectedAgent);
             startDetailPoll(selectedAgent.id);
             
+            const personalGoals = selectedAgent.personal_goals || [];
+            document.getElementById('detail-goals').innerHTML = personalGoals.map(g => `
+                <div style="margin-bottom:4px;font-size:11px">
+                    <span style="color:${g.kind === 'survival' ? '#4ade80' : '#60a5fa'}">${escapeHtml(g.title)} (priority ${g.priority})</span>
+                    · ${Math.round(g.percent || 0)}%
+                    ${g.focus ? `<div style="color:#94a3b8">Focus: ${escapeHtml(g.focus)}</div>` : ''}
+                </div>
+            `).join('') || '<div style="color:#666">No personal goals yet</div>';
+
             document.getElementById('detail-programs').innerHTML = selectedAgent.programs.map(p => `
                 <div class="program-item">
                     <div class="program-name">${p.name}</div>
@@ -1524,10 +1714,19 @@
                 const res = await fetch('/api/models');
                 const data = await res.json();
                 const sel = document.getElementById('model-select');
-                sel.innerHTML = data.models.map(m =>
-                    `<option value="${m.name}" ${m.name === data.current ? 'selected' : ''}>${m.name} (${m.size_mb} MB)</option>`
-                ).join('');
-                document.getElementById('model-status').textContent = 'Active: ' + data.current;
+                const llm = data.llm || {};
+                const options = data.models.map(m =>
+                    `<option value="${m.name}" ${m.name === data.current ? 'selected' : ''}>${m.name} (local, ${m.size_mb} MB)</option>`
+                );
+                if (llm.provider === 'jcode') {
+                    options.unshift(
+                        `<option value="${llm.jcode_model}" selected>${llm.jcode_model} (jcode${llm.jcode_available ? '' : ' — not found, local fallback'})</option>`
+                    );
+                }
+                sel.innerHTML = options.join('');
+                document.getElementById('model-status').textContent =
+                    (llm.provider === 'jcode' ? 'jcode ' + (llm.jcode_available ? '✔' : '✖ fallback') + ' · ' : 'local · ') +
+                    'Active: ' + data.current;
             } catch (e) {
                 document.getElementById('model-status').textContent = 'Failed to load models';
             }
@@ -1579,6 +1778,474 @@
         renderClock();
         setInterval(renderClock, 1000);
 
+        // ---- Real Earth world panel ----
+        let worldState = null;
+        let worldLand = null;
+        const resourceColors = {
+            fish: '#38bdf8', wild_game: '#f59e0b', water: '#22d3ee', obsidian: '#a78bfa',
+            medicinal_plants: '#4ade80', grain: '#eab308', salt: '#e5e7eb', timber: '#65a30d',
+            cobalt: '#818cf8', copper: '#fb923c', diamonds: '#f0abfc', oil: '#ef4444',
+            gold: '#facc15', silver: '#cbd5e1', rubber: '#a3e635', iron: '#94a3b8'
+        };
+        function project(lat, lon, w, h) {
+            return [((lon + 180) / 360) * w, ((90 - lat) / 180) * h];
+        }
+        function drawWorldMap() {
+            const canvas = document.getElementById('world-map');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width, h = canvas.height;
+            ctx.clearRect(0, 0, w, h);
+            ctx.fillStyle = '#0a0a12';
+            ctx.fillRect(0, 0, w, h);
+            // graticule
+            ctx.strokeStyle = '#151527';
+            ctx.lineWidth = 1;
+            for (let lon = -180; lon <= 180; lon += 30) {
+                const x = ((lon + 180) / 360) * w;
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+            }
+            for (let lat = -60; lat <= 60; lat += 30) {
+                const y = ((90 - lat) / 180) * h;
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+            }
+            if (worldLand) {
+                ctx.fillStyle = '#1e3a2f';
+                ctx.strokeStyle = '#2f5d4a';
+                ctx.lineWidth = 0.6;
+                const drawRing = (ring) => {
+                    if (!ring || !ring.length) return;
+                    const [x0, y0] = project(ring[0][1], ring[0][0], w, h);
+                    ctx.moveTo(x0, y0);
+                    for (let i = 1; i < ring.length; i++) {
+                        const [x, y] = project(ring[i][1], ring[i][0], w, h);
+                        ctx.lineTo(x, y);
+                    }
+                    ctx.closePath();
+                };
+                for (const f of (worldLand.features || [])) {
+                    const g = f.geometry;
+                    if (!g) continue;
+                    ctx.beginPath();
+                    if (g.type === 'Polygon') g.coordinates.forEach(drawRing);
+                    else if (g.type === 'MultiPolygon') g.coordinates.forEach(p => p.forEach(drawRing));
+                    ctx.fill(); ctx.stroke();
+                }
+            }
+            if (worldState) {
+                for (const d of (worldState.deposits || [])) {
+                    const [x, y] = project(d.lat, d.lon, w, h);
+                    ctx.beginPath();
+                    ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+                    ctx.fillStyle = resourceColors[d.resource_type] || '#94a3b8';
+                    ctx.globalAlpha = d.remaining > 0 ? 0.9 : 0.25;
+                    ctx.fill();
+                    ctx.globalAlpha = 1;
+                }
+                const regionById = {};
+                for (const r of (worldState.regions || [])) regionById[r.id] = r;
+                for (const p of (worldState.humans || [])) {
+                    if (!p.alive) continue;
+                    const [x, y] = project(p.lat, p.lon, w, h);
+                    if (p.journey) {
+                        const tr = regionById[p.journey.to_region_id];
+                        if (tr) {
+                            const [tx, ty] = project(tr.lat, tr.lon, w, h);
+                            ctx.strokeStyle = '#fb923c';
+                            ctx.setLineDash([3, 3]);
+                            ctx.lineWidth = 1;
+                            ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
+                            ctx.setLineDash([]);
+                        }
+                    }
+                    ctx.beginPath();
+                    ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+                    ctx.fillStyle = p.journey ? '#fb923c' : '#fde047';
+                    ctx.fill();
+                }
+            }
+        }
+        async function loadWorldMap() {
+            if (worldLand) return;
+            try {
+                const res = await fetch('/api/world/map?layer=land_110m');
+                worldLand = await res.json();
+                drawWorldMap();
+            } catch (e) { console.error('map load failed', e); }
+        }
+        async function loadWorld() {
+            try {
+                const res = await fetch('/api/world/state');
+                worldState = await res.json();
+                document.getElementById('world-clock').textContent = worldState.time.label;
+                document.getElementById('world-origin').textContent =
+                    worldState.origin.name + ' (' + worldState.origin.lat + ', ' + worldState.origin.lon + ')';
+                const c = worldState.counts;
+                document.getElementById('world-counts').textContent =
+                    `${c.regions} regions · ${c.deposits} deposits · ${c.humans} humans · ${c.controllers} controllers`;
+                const cons = worldState.conservation;
+                document.getElementById('world-conservation').innerHTML =
+                    `Ledger: <span style="color:${cons.balanced ? '#4ade80' : '#ef4444'}">` +
+                    `${cons.balanced ? 'balanced ✔' : 'IMBALANCED ✖'}</span> · ` +
+                    `${cons.account_count} accounts · ${cons.transaction_count} transactions`;
+                const travelling = {};
+                for (const h of (worldState.humans || [])) {
+                    if (h.journey) travelling[h.controller_agent_id] = (travelling[h.controller_agent_id] || 0) + 1;
+                }
+                document.getElementById('world-humans').innerHTML = (worldState.controllers || []).map(ctrl =>
+                    `<div style="margin-bottom:4px"><b style="color:#4a9eff">${ctrl.agent_name}</b> → ` +
+                    `${ctrl.human_count} humans` +
+                    (travelling[ctrl.agent_id] ? ` <span style="color:#fb923c">(${travelling[ctrl.agent_id]} travelling)</span>` : '') +
+                    `<br><span style="color:#777">${ctrl.human_names.join(', ')}</span></div>`
+                ).join('') || 'No controllers';
+                const activeJourneys = (worldState.humans || []).filter(h => h.journey && h.alive);
+                if (activeJourneys.length) {
+                    const regionName = {};
+                    for (const r of (worldState.regions || [])) regionName[r.id] = r.name;
+                    document.getElementById('world-humans').innerHTML +=
+                        '<div style="margin-top:4px;color:#fb923c">' + activeJourneys.slice(0, 6).map(h =>
+                            `→ ${h.name} → ${h.journey.to_region_name || regionName[h.journey.to_region_id] || '?'} ` +
+                            `(day ${Math.floor(h.journey.arrive_minute / 1440) + 1})`
+                        ).join('<br>') + '</div>';
+                }
+                const agreements = (worldState.agreements || []);
+                document.getElementById('world-agreements').innerHTML = agreements.slice(-8).reverse().map(a => {
+                    const t = a.terms || {};
+                    const color = (t.status === 'repaid' || t.status === 'completed') ? '#4ade80' : (t.status === 'overdue' || t.status === 'defaulted' || t.status === 'failed') ? '#ef4444' : t.status === 'active' ? '#facc15' : '#94a3b8';
+                    if (t.kind === 'trade') {
+                        return `<div style="margin-bottom:3px">#${a.id} <span style="color:${color}">[trade:${t.status}]</span> ` +
+                            `${t.party_a_name} gives ${t.give_amount} ${t.give_resource} ↔ ` +
+                            `${t.party_b_name} gives ${t.receive_amount} ${t.receive_resource}` +
+                            ` <span style="color:#666">(${t.a_signed ? 'A✔' : 'A…'} ${t.b_signed ? 'B✔' : 'B…'})</span></div>`;
+                    }
+                    if (t.kind === 'loan') {
+                        const col = t.collateral_resource ? ` · collateral ${t.collateral_amount} ${t.collateral_resource}${t.collateral_seized ? ' (seized)' : t.collateral_locked ? ' (escrow)' : ''}` : '';
+                        return `<div style="margin-bottom:3px">#${a.id} <span style="color:${color}">[${t.status}]</span> ` +
+                            `${t.borrower_name} owes ${t.lender_name} ${t.amount_due} ${t.resource}${col}` +
+                            ` <span style="color:#666">(${t.lender_signed ? 'L✔' : 'L…'} ${t.borrower_signed ? 'B✔' : 'B…'})</span></div>`;
+                    }
+                    if (t.kind === 'program') {
+                        const parties = (t.parties || []).map(p => `${p.name}${p.signed ? '✔' : '…'}`).join(', ');
+                        const ex = t.execution ? ` · ${t.execution.accepted} transfer(s)` : '';
+                        return `<div style="margin-bottom:3px">#${a.id} <span style="color:${color}">[contract:${t.status}]</span> ` +
+                            `${t.title || ''} · program ${t.program_id} · ${parties}${ex}</div>`;
+                    }
+                    return `<div style="margin-bottom:3px">#${a.id} ${a.title || ''}</div>`;
+                }).join('') || '<span style="color:#666">No agreements yet</span>';
+                const poolSel = document.getElementById('world-pool-agent');
+                if (poolSel && (worldState.controllers || []).length) {
+                    const prev = poolSel.value;
+                    poolSel.innerHTML = worldState.controllers.map(c =>
+                        `<option value="${c.agent_id}">${c.agent_name} (${c.human_count})</option>`
+                    ).join('');
+                    if (prev) poolSel.value = prev;
+                }
+                const journalSel = document.getElementById('world-journal-agent');
+                if (journalSel && (worldState.controllers || []).length) {
+                    const prev = journalSel.value;
+                    journalSel.innerHTML = worldState.controllers.map(c =>
+                        `<option value="${c.agent_id}">${escapeHtml(c.agent_name)} (${c.human_count})</option>`
+                    ).join('');
+                    if (prev && [...journalSel.options].some(o => o.value === prev)) journalSel.value = prev;
+                }
+                await loadWorldMetrics();
+                await loadPersonalGoals();
+                await loadEventJournal();
+                await loadMarkets();
+                await loadAndroids();
+                drawWorldMap();
+            } catch (e) { console.error('world load failed', e); }
+        }
+        async function loadPersonalGoals() {
+            try {
+                const res = await fetch('/api/world/personal-goals');
+                const data = await res.json();
+                const rows = data.agents || [];
+                document.getElementById('world-personal-goals').innerHTML = rows.map(row => {
+                    const goals = row.goals || [];
+                    const line = goals.map(g => {
+                        const color = g.kind === 'survival' ? '#4ade80' : '#60a5fa';
+                        const width = Math.max(0, Math.min(100, g.percent || 0));
+                        return `<div style="margin-bottom:3px">` +
+                            `<span style="color:${color}">${g.kind === 'survival' ? 'SURVIVE' : 'REALISM'}</span> ${Math.round(g.percent || 0)}%` +
+                            `<div style="height:3px;background:#1e1e2e;border-radius:2px;margin:1px 0">` +
+                            `<div style="height:3px;width:${width}%;background:${color};border-radius:2px"></div></div>` +
+                            (g.focus ? `<span style="color:#777">${escapeHtml(g.focus)}</span>` : '') + `</div>`;
+                    }).join('');
+                    return `<div style="margin-bottom:5px"><b style="color:#4a9eff">${escapeHtml(row.agent_name)}</b>${line}</div>`;
+                }).join('') || '<span style="color:#666">No controllers</span>';
+            } catch (e) {
+                document.getElementById('world-personal-goals').textContent = 'Personal goals unavailable';
+            }
+        }
+        async function loadEventJournal() {
+            try {
+                const agentSel = document.getElementById('world-journal-agent');
+                const statusSel = document.getElementById('world-journal-status');
+                const box = document.getElementById('world-event-journal');
+                if (!box) return;
+                const params = new URLSearchParams({ status: statusSel.value || 'pending', limit: '8' });
+                if (agentSel && agentSel.value) params.set('controller_agent_id', agentSel.value);
+                const res = await fetch('/api/world/events?' + params.toString());
+                const data = await res.json();
+                if (!res.ok) { box.textContent = data.detail || 'Journal unavailable'; return; }
+                const s = data.summary || {};
+                const types = Object.entries(s.pending_by_type || {})
+                    .map(([k, v]) => `${k}=${v}`).join(', ');
+                const head = `<div style="color:#94a3b8">` +
+                    `${escapeHtml(data.controller_name || 'All controllers')}: ` +
+                    `pending ${s.pending_count ?? 0} | processed ${s.processed_count ?? 0}` +
+                    (types ? ` | ${escapeHtml(types)}` : '') + `</div>`;
+                const rows = (data.events || []).map(e => {
+                    const color = e.processed ? '#777' : '#facc15';
+                    const flag = e.processed ? '[processed]' : '[pending]';
+                    return `<div style="margin-bottom:2px;color:${color}">#${e.id} ` +
+                        `${escapeHtml(e.summary || '')} <span style="color:#666">${flag}</span></div>`;
+                }).join('');
+                box.innerHTML = head + (rows || '<div style="color:#666">No events.</div>');
+            } catch (e) {
+                const box = document.getElementById('world-event-journal');
+                if (box) box.textContent = 'Event journal unavailable';
+            }
+        }
+
+        async function ackControllerEvents() {
+            const agentSel = document.getElementById('world-journal-agent');
+            const agentId = agentSel ? parseInt(agentSel.value, 10) : 0;
+            if (!agentId) return;
+            try {
+                const res = await fetch('/api/world/events/ack', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ controller_agent_id: agentId })
+                });
+                if (res.ok) {
+                    await loadEventJournal();
+                    await loadLogs();
+                }
+            } catch (e) { /* journal reload will show the state */ }
+        }
+
+        async function loadMarkets() {
+            try {
+                const res = await fetch('/api/world/markets');
+                const data = await res.json();
+                const markets = data.markets || [];
+                const rows = markets.map(m => {
+                    const up = (m.change_pct || 0) >= 0;
+                    return `<div>${escapeHtml(m.resource)} <b>${m.price}</b> ${escapeHtml(m.numeraire)} ` +
+                        `<span style="color:${up ? '#4ade80' : '#ef4444'}">${up ? '+' : ''}${m.change_pct}%</span>` +
+                        ` <span style="color:#666">vol ${m.volume} · ${m.trades} trades · ` +
+                        `orders ${m.open_orders.buy}/${m.open_orders.sell}</span></div>`;
+                }).join('');
+                const news = (data.news || []).map(n =>
+                    `<div style="color:#94a3b8">📰 ${escapeHtml(n.headline)} ` +
+                    `<span style="color:#666">(${n.resource_type || 'all'}, ${n.magnitude > 0 ? '+' : ''}${n.magnitude})</span></div>`
+                ).join('');
+                document.getElementById('world-markets').innerHTML =
+                    (rows || '<span style="color:#666">No markets</span>') +
+                    (news ? `<div style="margin-top:3px">${news}</div>` : '');
+                const resourceSel = document.getElementById('world-news-resource');
+                if (resourceSel) {
+                    const prev = resourceSel.value;
+                    resourceSel.innerHTML = '<option value="">all</option>' +
+                        markets.map(m => `<option value="${escapeHtml(m.resource)}">${escapeHtml(m.resource)}</option>`).join('');
+                    if (prev) resourceSel.value = prev;
+                }
+            } catch (e) {
+                document.getElementById('world-markets').textContent = 'Markets unavailable';
+            }
+        }
+
+        async function publishNews() {
+            const status = document.getElementById('world-news-status');
+            const headline = (document.getElementById('world-news-headline').value || '').trim();
+            const resource = document.getElementById('world-news-resource').value || null;
+            const sentiment = parseFloat(document.getElementById('world-news-sentiment').value) || 0;
+            if (!headline) { status.textContent = 'Write a headline first'; return; }
+            status.textContent = 'Publishing and repricing…';
+            try {
+                const res = await fetch('/api/world/news', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        headline, resource_type: resource, sentiment,
+                        category: 'general', expires_days: 7
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok) { status.textContent = data.detail || 'Failed to publish news'; return; }
+                const prices = Object.entries(data.price_at_publication || {})
+                    .map(([r, p]) => `${r} ${p}`).join(', ');
+                status.textContent = `Published #${data.id} at ${prices || 'current prices'} — agents decide the market reaction`;
+                document.getElementById('world-news-headline').value = '';
+                await loadMarkets();
+                await loadWorldMetrics();
+            } catch (e) {
+                status.textContent = 'Failed to publish news';
+            }
+        }
+
+        async function loadAndroids() {
+            try {
+                const res = await fetch('/api/world/androids');
+                const data = await res.json();
+                const lm = data.labor_market || {};
+                const rows = (data.androids || []).map(a =>
+                    `<div>${escapeHtml(a.name)} · energy ${a.energy} · ${a.status} · ` +
+                    `produced ${a.total_produced} <span style="color:#666">(agent ${a.controller_agent_id})</span></div>`
+                ).join('');
+                document.getElementById('world-androids').innerHTML =
+                    `<div style="color:#94a3b8">${data.total} androids · effective workers ${lm.effective_workers} ` +
+                    `(android share ${((lm.android_share || 0) * 100).toFixed(1)}%)</div>` + rows;
+            } catch (e) {
+                document.getElementById('world-androids').textContent = 'Android data unavailable';
+            }
+        }
+
+        async function spawnAndroid() {
+            const status = document.getElementById('world-android-status');
+            const agentId = parseInt(document.getElementById('world-pool-agent').value, 10);
+            if (!agentId) { status.textContent = 'Pick a controller first'; return; }
+            status.textContent = 'Extracting materials from deposits and building…';
+            try {
+                const res = await fetch('/api/world/androids', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ agent_id: agentId })
+                });
+                const data = await res.json();
+                if (!res.ok) { status.textContent = data.detail || 'Failed to build android'; return; }
+                status.textContent = `Built ${data.name} (energy ${data.energy}).`;
+                await loadWorld();
+            } catch (e) {
+                status.textContent = 'Failed to build android';
+            }
+        }
+
+        let parameterGroups = null;
+        async function loadParameters() {
+            try {
+                if (!parameterGroups) {
+                    const res = await fetch('/api/system/parameters');
+                    const data = await res.json();
+                    parameterGroups = data.groups || {};
+                    const sel = document.getElementById('world-param-group');
+                    const names = Object.keys(parameterGroups);
+                    sel.innerHTML = names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+                    if (names.includes('physiology')) sel.value = 'physiology';
+                }
+                const group = document.getElementById('world-param-group').value;
+                const rows = parameterGroups[group] || [];
+                document.getElementById('world-parameters').innerHTML = rows.map(p =>
+                    `<div style="margin-bottom:3px"><b>${escapeHtml(p.key)}</b> = ${escapeHtml(String(p.value))} ${escapeHtml(p.unit)}` +
+                    `<div style="color:#666">${escapeHtml(p.source)}</div></div>`
+                ).join('') || '<span style="color:#666">No parameters</span>';
+            } catch (e) {
+                document.getElementById('world-parameters').textContent = 'Parameters unavailable';
+            }
+        }
+
+        async function loadScenarios() {
+            try {
+                const res = await fetch('/api/world/scenarios');
+                const data = await res.json();
+                const sel = document.getElementById('world-scenario');
+                if (!sel) return;
+                sel.innerHTML = (data.scenarios || []).map(s =>
+                    `<option value="${escapeHtml(s.name)}" title="${escapeHtml(s.description)}">${escapeHtml(s.name)}</option>`
+                ).join('');
+            } catch (e) { /* scenario catalog is optional */ }
+        }
+
+        async function runScenarioExperiment() {
+            const status = document.getElementById('world-scenario-status');
+            const name = document.getElementById('world-scenario').value;
+            const days = parseInt(document.getElementById('world-scenario-days').value, 10) || 7;
+            if (!name) { status.textContent = 'Pick a scenario'; return; }
+            status.textContent = `Running baseline + ${name} on fresh worlds…`;
+            try {
+                const res = await fetch(`/api/world/scenarios/${encodeURIComponent(name)}/run`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ days, agent_count: 1, pool_size: 5, random_seed: 42 })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    status.textContent = data.detail || 'Scenario run failed';
+                    return;
+                }
+                const b = data.baseline || {}, v = data.variant || {};
+                const balanced = b.ledger_balanced && v.ledger_balanced;
+                status.innerHTML =
+                    `<b>${escapeHtml(data.scenario)}</b> (${days}d): ` +
+                    `alive ${b.alive} → ${v.alive}, births ${v.births}, deaths ${v.deaths}, ` +
+                    `avg age ${v.avg_age} · ledger ` +
+                    `<span style="color:${balanced ? '#4ade80' : '#ef4444'}">${balanced ? 'balanced ✔' : 'IMBALANCED ✖'}</span>`;
+            } catch (e) {
+                status.textContent = 'Scenario run failed';
+            }
+        }
+
+        async function loadWorldMetrics() {
+            try {
+                const res = await fetch('/api/world/metrics');
+                const m = await res.json();
+                const p = m.population, ineq = m.inequality, c = m.contracts, mob = m.mobility, inst = m.institutions;
+                const d = m.demography || {};
+                document.getElementById('world-metrics').innerHTML =
+                    `Alive ${p.alive}/${p.total} · survival ${(p.survival_rate * 100).toFixed(0)}% · health ${p.avg_health} · hunger ${p.avg_hunger}<br>` +
+                    `Demography ${d.children || 0} children · ${d.adults || 0} adults · ${d.elders || 0} elders · avg age ${d.avg_age || 0} · ` +
+                    `births ${d.births || 0} · deaths ${d.deaths || 0} · pregnant ${d.pregnant || 0}<br>` +
+                    `Food ${m.resources.human_food_total} · water ${m.resources.human_water_total} · ` +
+                    `Gini food ${ineq.gini_food} / water ${ineq.gini_water}<br>` +
+                    `Loans ${c.loans.total} (active ${c.loans.active}, overdue ${c.loans.overdue}) · ` +
+                    `trades ${c.trades.completed}/${c.trades.total} · journeys ${mob.arrived} arrived / ${mob.traveling} travelling<br>` +
+                    `Programs ${inst.programs} (${inst.program_versions} versions, ${inst.program_runs} runs) · ` +
+                    `ledger <span style="color:${m.conservation.balanced ? '#4ade80' : '#ef4444'}">` +
+                    `${m.conservation.balanced ? 'balanced ✔' : 'IMBALANCED ✖'}</span>`;
+            } catch (e) {
+                document.getElementById('world-metrics').textContent = 'Metrics unavailable';
+            }
+        }
+        async function applyPoolSize() {
+            const status = document.getElementById('world-pool-status');
+            const agentId = parseInt(document.getElementById('world-pool-agent').value, 10);
+            const size = parseInt(document.getElementById('world-pool-size').value, 10);
+            if (!agentId || !size) { status.textContent = 'Pick a controller and a size 2–100'; return; }
+            status.textContent = 'Spawning and provisioning humans from local deposits…';
+            try {
+                const res = await fetch('/api/world/pool', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({agent_id: agentId, size})
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    status.textContent = 'Error: ' + (data.detail || 'request failed');
+                    return;
+                }
+                status.textContent = `Pool now ${data.living_humans} living humans (added ${data.spawned.length}).`;
+                await loadWorld();
+            } catch (e) {
+                status.textContent = 'Error: ' + e;
+            }
+        }
+        async function advanceWorld(minutes) {
+            try {
+                await fetch('/api/world/advance', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({minutes})
+                });
+                await loadWorld();
+            } catch (e) { console.error('advance world failed', e); }
+        }
+        loadWorldMap();
+        loadWorld();
+        loadScenarios();
+        loadParameters();
+
         loadAgents();
         loadMessages();
         loadStats();
@@ -1596,6 +2263,7 @@
             loadGoals();
             loadLogs();
             loadReasoning();
+            loadWorld();
         }, 5000);
     </script>
 </body>

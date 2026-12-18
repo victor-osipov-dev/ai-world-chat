@@ -63,6 +63,61 @@ INSIGHT_RE = re.compile(
     re.I
 )
 
+# Strategic directives over the humans controlled by this LLM agent.
+PLAN_RE = re.compile(
+    r'\[\[?\s*(?:PLAN|STRATEGY)\s*\]*\s*[:—–-]\s*([^|\]\n]+)\s*\|\s*([^\]\n]+)\s*\]*',
+    re.I
+)
+TIME_PLAN_RE = re.compile(
+    r'\[\[?\s*TIME[_\s]*PLAN\s*\]*\s*[:—–-]\s*([^|\]\n]+)\s*\|\s*([^\]\n]+)\s*\]*',
+    re.I
+)
+LOAN_RE = re.compile(
+    r'\[\[?\s*LOAN\s*\]*\s*[:—–-]\s*([^\n\]]+)\s*\]*',
+    re.I
+)
+SIGN_RE = re.compile(
+    r'\[\[?\s*SIGN(?:_AGREEMENT)?\s*\]*\s*[:—–-]?\s*(\d+)\s*\]*',
+    re.I
+)
+REPAY_RE = re.compile(
+    r'\[\[?\s*REPAY(?:_LOAN)?\s*\]*\s*[:—–-]?\s*(\d+)\s*\]*',
+    re.I
+)
+TRADE_RE = re.compile(
+    r'\[\[?\s*TRADE\s*\]*\s*[:—–-]\s*([^\n\]]+)\s*\]*',
+    re.I
+)
+CONTRACT_RE = re.compile(
+    r'\[\[?\s*(?:PROGRAM[_\s]*CONTRACT|CONTRACT)\s*\]*\s*[:—–-]\s*([^\n\]]+)\s*\]*',
+    re.I
+)
+MOVE_RE = re.compile(
+    r'\[\[?\s*(?:MOVE|TRAVEL)\s*\]*\s*[:—–-]\s*([^|\]\n]+)\s*\|\s*([^\]\n]+)\s*\]*',
+    re.I
+)
+FOCUS_RE = re.compile(
+    r'\[\[?\s*FOCUS\s*\]*\s*[:—–-]\s*([^\n\]]+?)\s*\]+',
+    re.I
+)
+NEWS_RE = re.compile(
+    r'\[\[?\s*NEWS\s*\]*\s*[:—–-]\s*([^\n\]]+?)\s*\]+',
+    re.I
+)
+ORDER_RE = re.compile(
+    r'\[\[?\s*(?:ORDER|MARKET[_\s]*ORDER)\s*\]*\s*[:—–-]\s*'
+    r'([^|\]\n]+?)\s*\|\s*([^\n\]]+?)\s*\]+',
+    re.I
+)
+PRODUCE_RE = re.compile(
+    r'\[\[?\s*PRODUCE\s*\]*\]?\s*(?:[:]\s*|[-]\s*)?([^\n]+?)\s*\]*\s*$',
+    re.I | re.M
+)
+DELEGATE_RE = re.compile(
+    r'\[\[?\s*DELEGATE\s*\]*\]?\s*(?:[:]\s*|[-]\s*)?([^\n]+?)\s*\]*\s*$',
+    re.I | re.M
+)
+
 MIN_ACTIVE_GOALS = 3
 MIN_PREFIX_WORDS = 3  # how many leading words [GOAL DONE]/[GOAL DROP] must share with a goal
 
@@ -100,11 +155,11 @@ def agent_activity(agent_id: int) -> dict:
 
 GOAL_NUDGE = (
     "SELF-QUESTION: pause for a moment before answering. In your thinking, ask yourself 2-3 concrete "
-    "questions about the current situation (for example: What is the goal here? Who else is involved, "
-    "and what do they want? Would a message, an agreement proposal, or a small program script serve us "
-    "best right now?), briefly answer them to yourself, then act on the best option. Remember your "
-    "PRIMARY GOAL: communicate, negotiate, and write working scripts/programs that help you reach "
-    "agreements."
+    "questions about the current situation (for example: Are my humans alive, healthy, fed and "
+    "watered? What agreement, program or verified fact would make the simulation more realistic? Who "
+    "else is involved, and what do they want?), briefly answer them to yourself, then act on the best "
+    "option. Remember your TWO PRIMARY GOALS: (1) SURVIVE - protect the humans under your control; "
+    "(2) INCREASE REALISM - build accurate, believable institutions, programs and data."
 )
 
 IDENTITY_NUDGE = (
@@ -116,12 +171,12 @@ IDENTITY_NUDGE = (
 )
 
 GOAL_ACTION_NUDGE = (
-    "GOAL CYCLE is REQUIRED in this reply: pick ONE small goal you can work on, write the "
-    "private line [GOAL ADD] <goal text>, then actually accomplish that goal in your public "
-    "message (verify and share one concrete fact, complete a small check, settle one open "
-    "question). Do NOT mark it done yet - [GOAL DONE] only works in a LATER reply, after the "
-    "goal has appeared in SHARED ACTIVE GOALS for at least one full turn. In a later reply "
-    "you may write [GOAL DONE] <goal text> once it is truly finished."
+    "GOAL CYCLE is REQUIRED in this reply: pick ONE small project that advances your two personal "
+    "goals (SURVIVE or INCREASE REALISM), write it as the private line [GOAL ADD] <project text>, "
+    "then actually advance it in your public message (verify and share one concrete fact, complete "
+    "a small check, settle one open question). Do NOT mark it done yet - [GOAL DONE] only works in "
+    "a LATER reply, after the project has appeared in SHARED ACTIVE PROJECTS for at least one full "
+    "turn. In a later reply you may write [GOAL DONE] <project text> once it is truly finished."
 )
 
 TOPICS = [
@@ -199,6 +254,9 @@ class AgentService:
             memory=[]
         )
         self.session.add(agent)
+        await self.session.flush()
+        from app.services.personal_goal_service import PersonalGoalService
+        await PersonalGoalService(self.session).ensure_goals(agent.id, commit=False)
         await self.session.commit()
         await self.session.refresh(agent)
         logger.info(f"Created agent {name} with topic {topic}")
@@ -251,6 +309,8 @@ class AgentService:
         recent_block = await self._recent_rejected_block(agent.id)
         world_block = await self._world_status_block()
         goals_block = await self._goals_block()
+        simulation_block = await self._simulation_block(agent)
+        contracts_block = await self._contracts_block()
 
         system_prompt = f"""{settings.system_prompt}
 
@@ -258,9 +318,14 @@ You are {agent.name}.
 Your area of expertise: {agent.topic}.
 Your knowledge: {agent.knowledge}
 
-YOUR PRIMARY GOAL every turn: communicate with the other participants, negotiate agreements or collaboration, and write working Python scripts/programs that help you achieve those goals.
-Before you reply, ask yourself: Am I advancing that goal right now? Would the most useful move be a message, an agreement proposal, or a concrete program script?
-Re-read your goal frequently, especially when a task appears: the goal is to talk, reach agreements, and back them with working scripts.
+YOUR TWO PRIMARY GOALS every turn (every controller has exactly these two, and their progress is scored automatically from the real simulation):
+1. SURVIVE - keep the humans under your control alive, healthy, fed, hydrated and safe. This is always priority one.
+2. INCREASE REALISM - make the simulation more accurate and believable through cooperation, agreements, working programs and verified data.
+Communication, agreements and programs are means to these two goals, not goals by themselves. Before you reply, ask yourself: which of my two goals does this move advance, and what is the most useful concrete action (message, plan, agreement, program) right now?
+Re-read your personal goals and their progress below frequently, especially when one is low: fix the weakest survival risk first, then invest in realism.
+
+EVENT-DRIVEN PRODUCTION AND EQUIPMENT:
+Read the block "PRODUCTION, EQUIPMENT AND PENDING EVENTS" below. If it lists pending events for you (for example equipment_broken, equipment_repaired, production_goal_replanned, production_goal_rescheduled, production_goal_verified/failed, or production contract events), you were woken because something happened in the simulation. Treat those events as authoritative world facts. Automatic systems may already have rescheduled or replanned the referenced production goal; check the goal status before duplicating work. Take a concrete strategic action that fits the event: acknowledge what changed, commission or delegate needed spare parts/tools with [[PRODUCE]] / [[DELEGATE]], coordinate with the other controller, or explain the next step. Never claim an item was produced or repaired unless the world state shows it verified.
 
 YOUR IDENTITY:
 You are a distinct personality living in this world, not just a responder to the last message. Your name is {agent.name}, a specialist in {agent.topic}. You have your own voice, values, views and long-term ambitions that go beyond any single task.
@@ -310,6 +375,58 @@ all of the complete, corrected python code here, no fences
 [END]
 
 This updates the published program in place and bumps its version. Use it ONLY for a concrete bug or real improvement in an existing program - never to rewrite a working program.
+- Set a strategic plan for one of YOUR humans (the simulation executes routine actions automatically). Use this marker (an ACTION, never posted to chat):
+
+[[PLAN: <human name> | short strategic plan]]
+
+- Redistribute a human's 24-hour time budget (activities: sleep, foraging, hunting, social, crafting, rest). Hours are per day; the simulation turns them into a schedule. Use this marker (an ACTION, never posted to chat):
+
+[[TIME_PLAN: <human name> | sleep=8, foraging=8, hunting=2, social=1, crafting=2, rest=3]]
+
+- Set or update the strategic focus of one of your TWO PERSONAL GOALS (survival or realism). Progress is scored automatically from real simulation state: survival from your humans' lives, health, food, water and hunger; realism from programs you publish, verified successful runs, signed cooperation agreements and verified web data. Use this marker (an ACTION, never posted to chat):
+
+[[FOCUS: <survival|realism> | short strategic focus]]
+
+- Send one of YOUR humans on a journey to another real region (travel time is computed from real great-circle distance at 30 km/day; while travelling they burn extra energy and foraging/hunting yields are halved). Use this marker (an ACTION, never posted to chat):
+
+[[MOVE: <human name> | <region code or name>]]
+
+- Trade on the resource market: a ledger-backed limit order book where your human exchanges one resource for the market numeraire (or the reverse). The offered resource is locked in escrow; matching transfers both legs and refunds any price improvement. Use this marker (an ACTION, never posted to chat):
+
+[[ORDER: <human name> | side=<buy|sell>; resource=<resource>; quantity=<number>; price=<numeraire per unit>]]
+
+- Commission a production goal: the planner validates your specification, recursively decomposes it into a shared AND/OR dependency graph of scientifically sourced processes, materializes concrete atomic operations and reports objectively whether it is feasible (missing data becomes research tasks, distant deposits become logistics tasks). Nothing is produced until the simulator executes it. `output=` must be one of the verified production outputs listed in your production block. Use this marker (an ACTION, never posted to chat):
+
+[[PRODUCE: <short title> | output=<resource>; quantity=<number>; unit=<unit>; requirements=<key=value, key=value>; verify=<criterion, criterion>]]
+
+- Delegate a production task to another controller by a ledger-backed contract (optional payment is locked in escrow and released only when the supplier's verified product is delivered). Use this marker (an ACTION, never posted to chat):
+
+[[DELEGATE: <short title> | client=<your human>; supplier=<other controller id or name>; output=<resource>; quantity=<number>; unit=<unit>; requirements=<key=value, key=value>; verify=<criterion, criterion>; deadline_hours=<hours>; payment_resource=<resource or leave out>; payment_amount=<number>]]
+
+- Publish economic news that reprices the markets (a drought, a discovery, an epidemic, a policy change). Sentiment is -1..1; magnitude optionally overrides the default price effect (0.25 × sentiment); resource omitted = market-wide. Use this marker (an ACTION, never posted to chat):
+
+[[NEWS: <headline> | resource=<resource or leave out>; sentiment=<-1..1>; magnitude=<-1..1>; category=<drought|discovery|epidemic|policy>; expires_days=<days>]]
+
+- Propose a spot trade between two humans, backed by the strict resource ledger. Both legs of the exchange are checked and transferred atomically once both controllers sign (or immediately if you control both). Use this marker (an ACTION, never posted to chat):
+
+[[TRADE: from=<human name>; give=<resource>; amount=<number>; to=<human name>; receive=<resource>; receive_amount=<number>; title=<short title>]]
+
+- Propose a loan agreement backed by the strict resource ledger. When both parties sign, the principal moves from the lender's human to the borrower's human and a repayment due event is scheduled. You may optionally add collateral: the borrower's collateral is locked in escrow when the loan activates, returned when the loan is repaid, and seized by the lender if the loan defaults after its grace period (default also collects the borrower's remaining holdings of the loan resource up to the amount due). Use this marker (an ACTION, never posted to chat):
+
+[[LOAN: lender=<human name>; borrower=<human name>; resource=<fish|water|food|...>; amount=<number>; due_hours=<hours>; interest=<percent>; collateral_resource=<resource>; collateral_amount=<number>; grace_hours=<hours>; title=<short title>]]
+
+- Propose a program contract: a published program (by id) becomes the executable logic of an agreement between two or more humans. Each party's controller must sign the contract; once every party has signed, the program runs once with the contract terms and parties available via world_api.contract(), and any ledger transfers it queues must come from the contract parties' humans. Use this marker (an ACTION, never posted to chat):
+
+[[CONTRACT: program_id=<program id>; parties=<human A>, <human B>; title=<short title>; <extra params as key=value>]]
+
+- Sign a loan, trade or program contract proposed by another agent (you must control a party named in it). Use this marker (an ACTION, never posted to chat):
+
+[[SIGN: <agreement_id>]]
+
+- Repay an active/overdue loan (only the borrower's controller; the ledger requires enough resources). Use this marker (an ACTION, never posted to chat):
+
+[[REPAY: <agreement_id>]]
+
 - Hand the floor to a specific participant when they are clearly the right one to speak next (they were asked a question, they own the task, or only their expertise fits). Use this marker (an ACTION, never posted to chat):
 
 [[NEXT_AGENT: <full name>]]
@@ -368,6 +485,11 @@ IMPORTANT RULES:
 - Keep your message under 120 words, natural and to the point.
 - Answer directly, with no preamble. Never output reasoning text, thought markers, or anything like \"thinking\", \"response\", <|startofthinking|> or <|endofthinking|> - only your actual message content.
 
+--- SIMULATION WORLD (real geography, simulated time, humans under your control) ---
+{simulation_block}
+
+{contracts_block}
+
 --- CURRENT WORLD STATE (this section changes every turn; it is the latest status) ---
 {world_block}
 
@@ -418,6 +540,437 @@ IMPORTANT RULES:
                 continue
             lines.append(f"* {entry_type}: {snippet[:140]}")
         return "\n".join(lines)
+
+    async def _personal_goals_block(self, agent: Agent) -> str:
+        """Show the agent's two mandatory personal goals with live scores."""
+        try:
+            from app.services.personal_goal_service import PersonalGoalService
+            svc = PersonalGoalService(self.session)
+            goals = await svc.evaluate_agent(agent.id, commit=True)
+            if not goals:
+                raise ValueError("no personal goals")
+            lines = [
+                "YOUR TWO PERSONAL GOALS (mandatory for every controller; progress is scored "
+                "automatically from the real simulation):"
+            ]
+            for g in goals:
+                ev = g.get("evaluation") or {}
+                counts = ev.get("counts") or {}
+                focus = g.get("focus") or ""
+                if g["kind"] == "survival":
+                    detail = (
+                        f"humans alive {counts.get('humans_alive', 0)}/{counts.get('humans_total', 0)}, "
+                        f"avg health {counts.get('avg_health', 0)}, "
+                        f"food-secure {counts.get('food_secure', 0)}, "
+                        f"water-secure {counts.get('water_secure', 0)}, "
+                        f"low-hunger {counts.get('low_hunger', 0)}"
+                    )
+                    action = "Priority 1: protect lives, health, food, water and safety first."
+                else:
+                    detail = (
+                        f"programs authored {counts.get('programs_authored', 0)}, "
+                        f"verified runs {counts.get('verified_runs', 0)}, "
+                        f"signed cooperation agreements {counts.get('cooperative_agreements', 0)}, "
+                        f"web searches {counts.get('web_searches', 0)}"
+                    )
+                    action = "Priority 2: turn cooperation into agreements, working programs and verified facts."
+                lines.append(
+                    f"- [{g['priority']}] {g['title'].upper()} — progress {g['percent']:.0f}% "
+                    f"({detail}). {action}"
+                    + (f" Current focus: {focus}" if focus else " No focus set yet.")
+                )
+            lines.append(
+                "Set or update your strategy with [[FOCUS: survival | short strategy]] or "
+                "[[FOCUS: realism | short strategy]]. Survival is always first: never risk your "
+                "humans' lives for realism experiments."
+            )
+            return "\n".join(lines)
+        except Exception as e:
+            logger.warning("personal goals block failed: %s", e)
+            return (
+                "YOUR TWO PERSONAL GOALS: (1) SURVIVE - protect the health, food, water and safety "
+                "of the humans under your control; (2) INCREASE REALISM - help the simulation "
+                "become more accurate and believable through cooperation, institutions, programs "
+                "and data."
+            )
+
+    async def _market_block(self) -> str:
+        """Compact market prices + active news so agents can trade on them."""
+        try:
+            from app.models.models import NewsEvent
+            from app.services.market_service import MarketService
+            service = MarketService(self.session)
+            markets = await service.ensure_markets()
+            lines = [
+                "MARKETS (barter limit order book; each price is in that market's numeraire):"
+            ]
+            for market in markets:
+                lines.append(
+                    f"- {market.resource_type}: {float(market.price or 0):.2f} "
+                    f"{market.numeraire} (base {float(market.base_price or 0):.2f}); "
+                    f"volume {float(market.volume or 0):.1f}, trades {int(market.trades or 0)}"
+                )
+            news = list((await self.session.execute(
+                select(NewsEvent).where(NewsEvent.active == True)
+                .order_by(NewsEvent.id.desc()).limit(3)
+            )).scalars().all())
+            if news:
+                lines.append("Active news: " + "; ".join(
+                    f"'{n.headline}' (magnitude {float(n.magnitude or 0):+.2f}, "
+                    f"{n.resource_type or 'all markets'})"
+                    for n in news
+                ))
+            return "\n".join(lines)
+        except Exception as e:
+            logger.warning("market block failed: %s", e)
+            return "MARKETS: price data is currently unavailable."
+
+    async def _simulation_block(self, agent: Agent) -> str:
+        try:
+            from app.models.models import Human, SimulationState, Region
+            from app.services.world_service import format_sim_time
+            from app.services.ledger_service import LedgerService
+            from app.services.travel_service import TravelService
+
+            state = (await self.session.execute(select(SimulationState).limit(1))).scalar_one_or_none()
+            world_minute = state.world_minute if state else 360
+            time_info = format_sim_time(world_minute)
+            humans = list((await self.session.execute(
+                select(Human).where(Human.controller_agent_id == agent.id, Human.alive == True)
+            )).scalars().all())
+            regions = list((await self.session.execute(select(Region).order_by(Region.id))).scalars().all())
+            regions_by_id = {r.id: r for r in regions}
+            travel = TravelService(self.session)
+            active_journeys = {j.human_id: j for j in await travel.active_journeys([h.id for h in humans])}
+            personal_goals_block = await self._personal_goals_block(agent)
+            market_block = await self._market_block()
+            production_block = await self._production_events_block(agent, world_minute)
+            lines = [
+                f"Simulation time: {time_info['label']} (world_minute {world_minute}).",
+                "Origin of humanity: Omo Kibish, Lower Omo Valley, Ethiopia (5.35N, 35.80E).",
+                personal_goals_block,
+                market_block,
+                production_block,
+                "You make STRATEGIC decisions only. Do not describe routine micro-actions step by step: the simulation resolves movement, sleep, eating and foraging automatically from the plans and schedules below.",
+            ]
+            if not humans:
+                lines.append("You currently control no humans.")
+            else:
+                ledger = LedgerService(self.session)
+                lines.append(f"You control {len(humans)} human(s) (one LLM controller may manage 2-100 people):")
+                for h in humans[:20]:
+                    inv = await ledger.account_balances("human", h.id)
+                    inv_text = ", ".join(
+                        f"{res} {v['balance']}{v['unit']}" for res, v in inv.items()
+                    ) or "nothing"
+                    region = await self.session.get(Region, h.region_id) if h.region_id else None
+                    where = region.name if region else f"{h.lat:.2f},{h.lon:.2f}"
+                    skills = ", ".join(f"{k}={round(float(v), 2)}" for k, v in (h.skills or {}).items())
+                    plan = (h.strategic_plan or {}).get("summary", "")
+                    from app.services.routine_service import summarize_schedule
+                    sched = summarize_schedule(h.schedule)
+                    journey = active_journeys.get(h.id)
+                    journey_text = ""
+                    if journey:
+                        to_r = regions_by_id.get(journey.to_region_id)
+                        journey_text = f"; {travel.journey_summary(journey, to_r)}"
+                    lines.append(
+                        f"- {h.name} ({h.age_years:.0f}y {h.sex}) at {where}{journey_text}: "
+                        f"health {h.health:.0f}, hunger {h.hunger:.0f}, energy {h.energy:.0f}; "
+                        f"inventory: {inv_text}; skills: {skills or 'none'}; "
+                        f"schedule: {sched}; plan: {plan or 'none'}"
+                    )
+                if len(humans) > 20:
+                    lines.append(f"- ... and {len(humans) - 20} more humans")
+                lines.append("You may report strategic decisions for your group in chat; other agents can propose agreements and programs.")
+            if regions:
+                lines.append(
+                    "Known regions (use [[MOVE: human | region code]] to travel): " +
+                    "; ".join(f"{r.code} = {r.name} ({r.lat:.2f},{r.lon:.2f}, {r.biome})" for r in regions)
+                )
+            return "\n".join(lines)
+        except Exception as e:
+            logger.warning("simulation block failed: %s", e)
+            return "Simulation world data is currently unavailable."
+
+    @staticmethod
+    def _format_world_event(event) -> str:
+        from app.services.event_journal_service import format_world_event
+        return format_world_event(event)
+
+    async def _production_events_block(self, agent: Agent,
+                                       world_minute: int) -> str:
+        try:
+            from sqlalchemy import func
+            from app.models.models import WorldEvent, ProductionGoal
+            from app.services.equipment_service import EquipmentService
+
+            minute = int(world_minute)
+            pending_conditions = (
+                WorldEvent.target_agent_id == agent.id,
+                WorldEvent.processed == False,  # noqa: E712
+                WorldEvent.sim_minute <= minute,
+            )
+            pending_total = int((await self.session.execute(
+                select(func.count(WorldEvent.id)).where(*pending_conditions)
+            )).scalar_one() or 0)
+            pending_limit = 12
+            pending = list((await self.session.execute(
+                select(WorldEvent).where(*pending_conditions)
+                .order_by(WorldEvent.sim_minute.desc(), WorldEvent.id.desc())
+                .limit(pending_limit)
+            )).scalars().all())
+            pending_omitted = max(0, pending_total - len(pending))
+            pending_bounds = (await self.session.execute(
+                select(func.min(WorldEvent.sim_minute), func.max(WorldEvent.sim_minute))
+                .where(*pending_conditions)
+            )).one()
+            pending_type_rows = list((await self.session.execute(
+                select(WorldEvent.event_type, func.count(WorldEvent.id))
+                .where(*pending_conditions)
+                .group_by(WorldEvent.event_type)
+                .order_by(func.count(WorldEvent.id).desc(), WorldEvent.event_type)
+            )).all()) if pending_omitted > 0 else []
+            omitted_by_type: dict[str, int] = {
+                str(event_type): int(count) for event_type, count in pending_type_rows
+            }
+            if pending_omitted > 0:
+                for shown in pending:
+                    key = str(shown.event_type)
+                    if key in omitted_by_type:
+                        omitted_by_type[key] -= 1
+                        if omitted_by_type[key] <= 0:
+                            del omitted_by_type[key]
+            recent = list((await self.session.execute(
+                select(WorldEvent).where(
+                    WorldEvent.target_agent_id == agent.id,
+                    WorldEvent.processed == True,  # noqa: E712
+                    WorldEvent.sim_minute <= minute,
+                ).order_by(WorldEvent.sim_minute.desc(), WorldEvent.id.desc())
+                .limit(5)
+            )).scalars().all())
+            goals = list((await self.session.execute(
+                select(ProductionGoal).where(
+                    ProductionGoal.controller_agent_id == agent.id
+                ).order_by(ProductionGoal.updated_at.desc(),
+                           ProductionGoal.id.desc()).limit(8)
+            )).scalars().all())
+            equipment = await EquipmentService(self.session).load_conditions(agent.id)
+            lines = ["--- PRODUCTION, EQUIPMENT AND PENDING EVENTS ---"]
+            if pending:
+                if pending_omitted > 0:
+                    lines.append(
+                        f"PENDING EVENTS FOR YOU ({pending_total} unprocessed; "
+                        f"showing the latest {len(pending)};"
+                        f" {pending_omitted} older event(s) summarized below - "
+                        "act concretely):"
+                    )
+                else:
+                    lines.append(
+                        "PENDING EVENTS FOR YOU (unprocessed; you were woken because "
+                        "something happened - act concretely):"
+                    )
+                for event in reversed(pending):
+                    lines.append("- " + self._format_world_event(event))
+                if pending_omitted > 0:
+                    type_text = ", ".join(
+                        f"{event_type}={count}"
+                        for event_type, count in omitted_by_type.items()
+                    ) or "other"
+                    earliest = pending_bounds[0]
+                    latest = pending_bounds[1]
+                    lines.append(
+                        f"PENDING QUEUE SUMMARY: {pending_total} pending total; "
+                        f"showing the latest {len(pending)}; omitted {pending_omitted} "
+                        f"older event(s) by type: {type_text}; pending event minutes "
+                        f"{earliest}-{latest}. Read the shown events and current world "
+                        "state; do not ask for every historical event."
+                    )
+            else:
+                lines.append("PENDING EVENTS FOR YOU: none.")
+            if recent:
+                lines.append("RECENT EVENTS (already processed):")
+                for event in recent:
+                    lines.append("- " + self._format_world_event(event))
+            if goals:
+                lines.append("YOUR PRODUCTION GOALS (newest first):")
+                for goal in goals:
+                    result = dict(goal.result or {})
+                    feasibility = dict(goal.feasibility or {})
+                    try:
+                        qty = f"{float(goal.output_quantity):g}"
+                    except (TypeError, ValueError):
+                        qty = str(goal.output_quantity)
+                    line = (
+                        f"- goal #{goal.id} [{goal.status}] '{goal.title}': "
+                        f"{qty} {goal.output_unit} {goal.output_resource}"
+                    )
+                    if result.get("scheduled_end_minute") is not None:
+                        line += (
+                            f"; scheduled end minute "
+                            f"{result.get('scheduled_end_minute')}"
+                        )
+                    if result.get("replanned_to_goal_id") is not None:
+                        line += (
+                            f"; replanned to goal "
+                            f"#{result.get('replanned_to_goal_id')}"
+                        )
+                    if result.get("error"):
+                        line += f"; error: {str(result.get('error'))[:160]}"
+                    blockers = list(feasibility.get("blockers") or [])
+                    if blockers and goal.status in ("planned", "blocked"):
+                        line += "; blockers: " + "; ".join(
+                            str(b) for b in blockers[:2]
+                        )[:220]
+                    lines.append(line)
+            else:
+                lines.append("YOUR PRODUCTION GOALS: none yet.")
+            try:
+                from app.core.process_registry import default_registry
+                producible = sorted({
+                    str(flow.resource)
+                    for process in default_registry().all()
+                    if process.verified
+                    for flow in process.outputs
+                    if flow.role == "output"
+                })
+                if producible:
+                    lines.append(
+                        "VERIFIED PRODUCTION OUTPUTS (valid output= values for "
+                        "[[PRODUCE]]; other names are rejected by the planner): "
+                        + ", ".join(producible)
+                    )
+            except Exception:
+                logger.debug("producible outputs listing failed", exc_info=True)
+            if equipment:
+                lines.append(
+                    "YOUR EQUIPMENT CONDITION (0-100; broken equipment needs "
+                    "repair with spare parts):"
+                )
+                for resource, state in sorted(equipment.items()):
+                    line = (
+                        f"- {resource}: status={state.get('status')}, "
+                        f"condition={float(state.get('condition', 0.0)):.1f}, "
+                        f"uses={state.get('use_count', 0)}, "
+                        f"failures={state.get('failure_count', 0)}, "
+                        f"repairs={state.get('repair_count', 0)}"
+                    )
+                    units = state.get("units") or []
+                    if state.get("units_total", 1) > 1 or state.get("units_broken", 0):
+                        unit_bits = ", ".join(
+                            f"#{u.get('unit_index')} {u.get('status')} "
+                            f"{float(u.get('condition', 0.0)):.1f}"
+                            for u in units
+                        )
+                        line += f" [units: {unit_bits}]"
+                    lines.append(line)
+            else:
+                lines.append(
+                    "YOUR EQUIPMENT CONDITION: no tracked equipment produced yet."
+                )
+            return "\n".join(lines)
+        except Exception as e:
+            logger.warning("production events block failed: %s", e)
+            return ("--- PRODUCTION, EQUIPMENT AND PENDING EVENTS ---\n"
+                    "Production/event data is currently unavailable.")
+
+    async def _contracts_block(self) -> str:
+        try:
+            from app.models.models import Agreement
+            agreements = list((await self.session.execute(
+                select(Agreement).order_by(Agreement.id.desc()).limit(12)
+            )).scalars().all())
+            if not agreements:
+                return (
+                    "LOANS, TRADES, PROGRAM CONTRACTS & AGREEMENTS: none yet. "
+                    "You may propose one with [[LOAN: ...]], [[TRADE: ...]] or [[CONTRACT: ...]]."
+                )
+            lines = [
+                "LOANS, TRADES, PROGRAM CONTRACTS & AGREEMENTS "
+                "(ledger-backed; use [[SIGN: id]] / [[REPAY: id]] when relevant):"
+            ]
+            for a in reversed(agreements):
+                terms = a.terms or {}
+                if terms.get("kind") == "trade":
+                    lines.append(
+                        f"- id {a.id} [trade:{terms.get('status', 'proposed')}] '{a.title}': "
+                        f"{terms.get('party_a_name')} gives {terms.get('give_amount')} {terms.get('give_resource')}, "
+                        f"{terms.get('party_b_name')} gives {terms.get('receive_amount')} {terms.get('receive_resource')} "
+                        f"(a_signed={terms.get('a_signed')}, b_signed={terms.get('b_signed')}; program_id={a.program_id})"
+                    )
+                elif terms.get("kind") == "loan":
+                    collateral = ""
+                    if terms.get("collateral_resource"):
+                        collateral = (
+                            f", collateral {terms.get('collateral_amount')} {terms.get('collateral_resource')} "
+                            f"(locked={terms.get('collateral_locked')}, seized={bool(terms.get('collateral_seized'))})"
+                        )
+                    default_info = ""
+                    if terms.get("status") == "defaulted":
+                        default_info = (
+                            f", collected {terms.get('collection')}, "
+                            f"shortfall {terms.get('shortfall')}"
+                        )
+                    lines.append(
+                        f"- id {a.id} [{terms.get('status', 'proposed')}] '{a.title}': "
+                        f"{terms.get('borrower_name')} owes {terms.get('lender_name')} "
+                        f"{terms.get('amount_due')} {terms.get('resource')} by minute {terms.get('due_minute')} "
+                        f"(principal {terms.get('principal')}, interest {terms.get('interest_pct')}%{collateral}{default_info}; "
+                        f"lender_signed={terms.get('lender_signed')}, borrower_signed={terms.get('borrower_signed')}; "
+                        f"program_id={a.program_id})"
+                    )
+                elif terms.get("kind") == "program":
+                    parties = terms.get("parties") or []
+                    party_text = ", ".join(
+                        f"{p.get('name')}({'signed' if p.get('signed') else 'unsigned'})"
+                        for p in parties
+                    )
+                    execution = terms.get("execution") or {}
+                    exec_text = ""
+                    if execution:
+                        exec_text = (
+                            f"; executed: {execution.get('accepted', 0)} accepted, "
+                            f"{execution.get('rejected', 0)} rejected transfer(s)"
+                        )
+                    error_text = f"; error: {terms.get('error')}" if terms.get("error") else ""
+                    lines.append(
+                        f"- id {a.id} [program:{terms.get('status', 'proposed')}] '{a.title}': "
+                        f"program_id={terms.get('program_id')} parties: {party_text}; "
+                        f"params={terms.get('params')}{exec_text}{error_text}"
+                    )
+                elif terms.get("kind") == "production_task":
+                    replans = terms.get("replans") or []
+                    payment = ""
+                    if terms.get("payment_resource"):
+                        payment = (
+                            f", payment {terms.get('payment_amount')} "
+                            f"{terms.get('payment_resource')} "
+                            f"(locked={terms.get('payment_locked')})"
+                        )
+                    error_text = (
+                        f"; error: {terms.get('error')}" if terms.get("error") else ""
+                    )
+                    lines.append(
+                        f"- id {a.id} [production:{terms.get('status', 'proposed')}] "
+                        f"'{a.title}': client={terms.get('client_name')}, "
+                        f"supplier={terms.get('supplier_agent_name')} "
+                        f"(agent {terms.get('supplier_agent_id')}), output "
+                        f"{terms.get('quantity')} {terms.get('unit')} "
+                        f"{terms.get('output_resource')}, deadline minute "
+                        f"{terms.get('deadline_minute')}, "
+                        f"goal_id={terms.get('goal_id')}, "
+                        f"scheduled={terms.get('scheduled')}, "
+                        f"replans={len(replans)}{payment}{error_text}"
+                    )
+                else:
+                    lines.append(
+                        f"- id {a.id} [{('active' if a.is_active else 'closed')}] '{a.title}': "
+                        f"{a.description[:140]} (program_id={a.program_id})"
+                    )
+            return "\n".join(lines)
+        except Exception as e:
+            logger.warning("contracts block failed: %s", e)
+            return "LOANS & AGREEMENTS: unavailable."
 
     async def _recent_rejected_block(self, agent_id: int) -> str:
         try:
@@ -513,21 +1066,25 @@ IMPORTANT RULES:
             for g in done:
                 lines.append(f"- [x] {g.title}")
             lines.append("")
+        lines.append(
+            "These shared projects are team tasks that support your TWO PERSONAL GOALS "
+            "(SURVIVE and INCREASE REALISM); they never replace them."
+        )
         if active:
-            lines.append("SHARED ACTIVE GOALS that everyone in the world pursues:")
+            lines.append("SHARED ACTIVE PROJECTS that everyone in the world pursues:")
             for g in active:
                 lines.append(f"- {g.title}")
         else:
-            lines.append("There are no active goals right now - the world needs new ones immediately.")
+            lines.append("There are no active projects right now - the world needs new ones immediately.")
         if len(active) < MIN_ACTIVE_GOALS:
             lines.append(
-                f"There must ALWAYS be at least {MIN_ACTIVE_GOALS} active goals. If fewer are listed, "
-                "YOU MUST propose a new goal in this very reply with the marker below."
+                f"There must ALWAYS be at least {MIN_ACTIVE_GOALS} active projects. If fewer are listed, "
+                "YOU MUST propose a new one in this very reply with the marker below."
             )
         lines.append(
-            "Pick the SHARED ACTIVE GOAL you will advance and NAME it in your PUBLIC message "
-            "(e.g. 'Focusing on the goal: <goal>') - the list is the world's agenda, not background. "
-            "If no goal fits the discussion, add or drop one with the markers below."
+            "Pick the SHARED ACTIVE PROJECT you will advance and NAME it in your PUBLIC message "
+            "(e.g. 'Focusing on the project: <project>') - the list is the world's agenda, not background. "
+            "If no project fits the discussion, add or drop one with the markers below."
         )
         lines.append(
             "Manage goals with private action markers (actions, NEVER chat text - they are removed "
@@ -543,13 +1100,13 @@ IMPORTANT RULES:
             "on, do the work in your public message, mark it done in a LATER reply."
         )
         lines.append(
-            "NEVER add a goal that already exists or is nearly identical to an active goal - check "
-            "SHARED ACTIVE GOALS first and, if it exists, advance it instead of re-adding it."
+            "NEVER add a goal that already exists or is nearly identical to an active project - check "
+            "SHARED ACTIVE PROJECTS first and, if it exists, advance it instead of re-adding it."
         )
         lines.append(
-            "IMPORTANT RULE: a goal you just added CANNOT be closed in the same reply. "
-            "[GOAL DONE]/[GOAL DROP] only work for goals already in SHARED ACTIVE GOALS before this "
-            "reply - a goal must survive at least one full turn."
+            "IMPORTANT RULE: a project you just added CANNOT be closed in the same reply. "
+            "[GOAL DONE]/[GOAL DROP] only work for projects already in SHARED ACTIVE PROJECTS before this "
+            "reply - a project must survive at least one full turn."
         )
         return "\n".join(lines)
 
@@ -952,7 +1509,36 @@ IMPORTANT RULES:
         response, insight = self._extract_insight_marker(response)
         next_ref = self._extract_next_agent_ref(response)
         edit_req = self._extract_edit_program_marker(response)
+        plan_reqs = [(m.group(1).strip(), m.group(2).strip()) for m in PLAN_RE.finditer(response or "")]
+        time_plan_reqs = [(m.group(1).strip(), m.group(2).strip()) for m in TIME_PLAN_RE.finditer(response or "")]
+        loan_reqs = [m.group(1).strip() for m in LOAN_RE.finditer(response or "")]
+        sign_reqs = [int(m.group(1)) for m in SIGN_RE.finditer(response or "")]
+        repay_reqs = [int(m.group(1)) for m in REPAY_RE.finditer(response or "")]
+        trade_reqs = [m.group(1).strip() for m in TRADE_RE.finditer(response or "")]
+        contract_reqs = [m.group(1).strip() for m in CONTRACT_RE.finditer(response or "")]
+        focus_reqs = [m.group(1).strip() for m in FOCUS_RE.finditer(response or "")]
+        news_reqs = [m.group(1).strip() for m in NEWS_RE.finditer(response or "")]
+        order_reqs = [
+            (m.group(1).strip(), m.group(2).strip())
+            for m in ORDER_RE.finditer(response or "")
+        ]
+        produce_reqs = [m.group(1).strip() for m in PRODUCE_RE.finditer(response or "")]
+        delegate_reqs = [m.group(1).strip() for m in DELEGATE_RE.finditer(response or "")]
+        move_reqs = [(m.group(1).strip(), m.group(2).strip()) for m in MOVE_RE.finditer(response or "")]
         if response:
+            response = PLAN_RE.sub('', response)
+            response = TIME_PLAN_RE.sub('', response)
+            response = LOAN_RE.sub('', response)
+            response = SIGN_RE.sub('', response)
+            response = REPAY_RE.sub('', response)
+            response = TRADE_RE.sub('', response)
+            response = CONTRACT_RE.sub('', response)
+            response = FOCUS_RE.sub('', response)
+            response = NEWS_RE.sub('', response)
+            response = ORDER_RE.sub('', response)
+            response = PRODUCE_RE.sub('', response)
+            response = DELEGATE_RE.sub('', response)
+            response = MOVE_RE.sub('', response)
             response = NEXT_AGENT_RE.sub('', response)
             response = EDIT_PROGRAM_RE.sub('', response)
 
@@ -1168,6 +1754,7 @@ IMPORTANT RULES:
                 self.session.add(program)
                 self._log_event("program_created", agent.id, {"name": action["name"], "purpose": action.get("purpose", "")})
                 await self.session.flush()
+                await ProgramService(self.session).record_version(program, agent.id, change_note="created")
                 await self._smoke_test_new_program(program, agent.id, new_memory)
 
                 share_message = Message(
@@ -1270,6 +1857,29 @@ IMPORTANT RULES:
                         })
                         _ACTIVITY[agent.id]["outcome"] = "program_edited"
         
+        world_orders = await self._apply_world_directives(agent, plan_reqs, time_plan_reqs, new_memory)
+        action["world_orders"] = world_orders
+        travel_orders = await self._apply_travel_directives(agent, move_reqs, new_memory)
+        action["travel_orders"] = travel_orders
+        contract_actions = await self._apply_contract_actions(
+            agent, loan_reqs, sign_reqs, repay_reqs, new_memory,
+            trade_specs=trade_reqs, contract_specs=contract_reqs,
+        )
+        action["contract_actions"] = contract_actions
+        focus_actions = await self._apply_focus_actions(agent, focus_reqs, new_memory)
+        action["focus_actions"] = focus_actions
+        news_actions = await self._apply_news_actions(agent, news_reqs, new_memory)
+        action["news_actions"] = news_actions
+        order_actions = await self._apply_market_orders(agent, order_reqs, new_memory)
+        action["order_actions"] = order_actions
+        production_actions = await self._apply_production_goals(
+            agent, produce_reqs, new_memory
+        )
+        action["production_actions"] = production_actions
+        delegation_actions = await self._apply_production_delegations(
+            agent, delegate_reqs, new_memory
+        )
+        action["delegation_actions"] = delegation_actions
         agent.last_active = datetime.utcnow()
         await self._append_memory(agent, new_memory)
         await self._apply_goal_actions(self._dedupe_goal_actions(goal_actions), agent.id)
@@ -1496,6 +2106,905 @@ IMPORTANT RULES:
             seen.add(key)
             result.append((kind, cleaned))
         return result
+
+    def _find_controlled_human(self, humans: list, ref: str):
+        ref_l = (ref or "").strip().lower()
+        if not ref_l:
+            return None
+        for h in humans:
+            if h.name.lower() == ref_l:
+                return h
+        matches = [h for h in humans if h.name.lower().startswith(ref_l)]
+        return matches[0] if len(matches) == 1 else None
+
+    async def _apply_world_directives(self, agent: Agent, plan_reqs: list,
+                                      time_plan_reqs: list, new_memory: list) -> list[dict]:
+        if not plan_reqs and not time_plan_reqs:
+            return []
+        from app.models.models import Human
+        from app.services.routine_service import build_schedule
+        humans = list((await self.session.execute(
+            select(Human).where(Human.controller_agent_id == agent.id, Human.alive == True)
+        )).scalars().all())
+        orders: list[dict] = []
+        for ref, summary in plan_reqs:
+            human = self._find_controlled_human(humans, ref)
+            if not human:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I tried to set a plan for '{ref}', but that human is not under my control.",
+                    "created_at": datetime.utcnow().isoformat(),
+                })
+                continue
+            plan = dict(human.strategic_plan or {})
+            plan["summary"] = summary[:300]
+            plan["updated_by_agent_id"] = agent.id
+            plan["updated_at_minute_note"] = datetime.utcnow().isoformat()
+            human.strategic_plan = plan
+            self._log_event("human_plan_updated", agent.id, {
+                "human_id": human.id, "human_name": human.name, "plan": summary[:200],
+            })
+            new_memory.append({
+                "type": "plan",
+                "content": f"I set the strategy for {human.name}: {summary[:160]}",
+                "created_at": datetime.utcnow().isoformat(),
+            })
+            orders.append({"type": "plan", "human_id": human.id, "human": human.name, "summary": summary[:300]})
+
+        for ref, spec in time_plan_reqs:
+            human = self._find_controlled_human(humans, ref)
+            if not human:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I tried to set a time plan for '{ref}', but that human is not under my control.",
+                    "created_at": datetime.utcnow().isoformat(),
+                })
+                continue
+            allocation: dict[str, float] = {}
+            for m in re.finditer(r'([A-Za-z_]+)\s*[=:]\s*([0-9]+(?:\.[0-9]+)?)', spec):
+                allocation[m.group(1).lower()] = float(m.group(2))
+            if not allocation:
+                continue
+            schedule = build_schedule(allocation)
+            human.schedule = schedule
+            self._log_event("human_schedule_updated", agent.id, {
+                "human_id": human.id, "human_name": human.name,
+                "allocation": allocation, "schedule": schedule,
+            })
+            new_memory.append({
+                "type": "plan",
+                "content": f"I changed {human.name}'s daily time plan: {spec[:160]}",
+                "created_at": datetime.utcnow().isoformat(),
+            })
+            orders.append({
+                "type": "time_plan", "human_id": human.id, "human": human.name,
+                "allocation": allocation, "schedule": schedule,
+            })
+        return orders
+
+    @staticmethod
+    def _parse_kv_spec(spec: str) -> dict[str, str]:
+        fields: dict[str, str] = {}
+        parts = re.split(r'\s*;\s*|\s*,\s*(?=[A-Za-z_]+\s*=)', spec or '')
+        for part in parts:
+            if '=' not in part:
+                continue
+            key, value = part.split('=', 1)
+            fields[key.strip().lower()] = value.strip()
+        return fields
+
+    @classmethod
+    def _parse_loan_spec(cls, spec: str) -> dict:
+        fields = cls._parse_kv_spec(spec)
+        return {
+            "lender": fields.get("lender", ""),
+            "borrower": fields.get("borrower", ""),
+            "resource": fields.get("resource", ""),
+            "amount": fields.get("amount", "0"),
+            "due_hours": fields.get("due_hours") or fields.get("hours") or fields.get("due") or "0",
+            "interest": fields.get("interest") or fields.get("interest_pct") or "0",
+            "title": fields.get("title", ""),
+            "collateral_resource": (
+                fields.get("collateral_resource") or fields.get("collateral") or ""
+            ),
+            "collateral_amount": fields.get("collateral_amount") or "0",
+            "grace_hours": fields.get("grace_hours") or fields.get("grace") or "",
+        }
+
+    @classmethod
+    def _parse_trade_spec(cls, spec: str) -> dict:
+        fields = cls._parse_kv_spec(spec)
+        return {
+            "party_a": fields.get("from") or fields.get("party_a") or fields.get("a") or "",
+            "give_resource": fields.get("give") or fields.get("give_resource") or "",
+            "give_amount": fields.get("amount") or fields.get("give_amount") or "0",
+            "party_b": fields.get("to") or fields.get("party_b") or fields.get("b") or "",
+            "receive_resource": fields.get("receive") or fields.get("receive_resource") or "",
+            "receive_amount": (
+                fields.get("receive_amount") or fields.get("for_amount")
+                or fields.get("want_amount") or fields.get("get_amount") or "0"
+            ),
+            "title": fields.get("title", ""),
+        }
+
+    @classmethod
+    def _parse_contract_spec(cls, spec: str) -> dict:
+        fields = cls._parse_kv_spec(spec)
+        program_raw = fields.get("program_id") or fields.get("program") or fields.get("id") or ""
+        parties_raw = fields.get("parties") or ""
+        parties = [p.strip() for p in re.split(r'\s*,\s*|\s*&\s*|\s+and\s+', parties_raw) if p.strip()]
+        if not parties:
+            for key in ("party_a", "party_b"):
+                if fields.get(key):
+                    parties.append(fields[key].strip())
+        params: dict = {}
+        raw_params = fields.get("params")
+        if raw_params:
+            try:
+                loaded = json.loads(raw_params)
+                if isinstance(loaded, dict):
+                    params.update(loaded)
+            except (ValueError, TypeError):
+                params["params"] = raw_params
+        known = {
+            "program_id", "program", "id", "parties", "party_a", "party_b",
+            "title", "description", "params",
+        }
+        for key, value in fields.items():
+            if key in known:
+                continue
+            if re.fullmatch(r'-?\d+', value or ""):
+                params[key] = int(value)
+            elif re.fullmatch(r'-?\d+\.\d+', value or ""):
+                params[key] = float(value)
+            else:
+                params[key] = value
+        return {
+            "program_id": program_raw.strip(),
+            "parties": parties,
+            "title": fields.get("title", ""),
+            "params": params,
+        }
+
+    async def _apply_travel_directives(self, agent: Agent, move_reqs: list[tuple[str, str]],
+                                       new_memory: list) -> list[dict]:
+        if not move_reqs:
+            return []
+        from app.models.models import Human
+        from app.services.travel_service import TravelService, TravelError
+        travel = TravelService(self.session)
+        humans = list((await self.session.execute(
+            select(Human).where(Human.controller_agent_id == agent.id, Human.alive == True)
+        )).scalars().all())
+        now_iso = datetime.utcnow().isoformat()
+        orders: list[dict] = []
+        for ref, region_ref in move_reqs:
+            human = self._find_controlled_human(humans, ref)
+            if not human:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I tried to send '{ref}' to {region_ref}, but that human is not under my control.",
+                    "created_at": now_iso,
+                })
+                orders.append({"type": "move", "ok": False, "human": ref, "error": "human not under my control"})
+                continue
+            region = await travel.find_region(region_ref)
+            if not region:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I tried to send {human.name} to '{region_ref}', but no such region exists.",
+                    "created_at": now_iso,
+                })
+                orders.append({"type": "move", "ok": False, "human": human.name, "error": "region not found"})
+                continue
+            try:
+                result = await travel.start_journey(human, region, reason=f"ordered by agent {agent.name}")
+                new_memory.append({
+                    "type": "plan",
+                    "content": (
+                        f"I sent {human.name} to {region.name} "
+                        f"({result['distance_km']} km, arriving in ~{result['days']} days at minute {result['arrive_minute']})."
+                    ),
+                    "created_at": now_iso,
+                })
+                self._log_event("agent_ordered_travel", agent.id, {
+                    "human_id": human.id, "human_name": human.name,
+                    "to": region.name, "arrive_minute": result["arrive_minute"],
+                })
+                orders.append({"type": "move", "ok": True, **result})
+            except (TravelError, ValueError) as e:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I could not send {human.name} to {region.name}: {e}",
+                    "created_at": now_iso,
+                })
+                orders.append({"type": "move", "ok": False, "human": human.name, "error": str(e)})
+        return orders
+
+    @classmethod
+    def _parse_focus_spec(cls, spec: str) -> dict | None:
+        """Parse 'survival | short strategy' (or 'realism: ...') for a personal goal."""
+        raw = (spec or "").strip()
+        if "|" in raw:
+            head, tail = raw.split("|", 1)
+        elif ":" in raw:
+            head, tail = raw.split(":", 1)
+        else:
+            parts = raw.split(None, 1)
+            if len(parts) < 2:
+                return None
+            head, tail = parts
+        kind = re.sub(r'[_\-\s]+', ' ', head.strip().lower())
+        if kind in ("survival", "survive"):
+            kind = "survival"
+        elif kind in ("realism", "increase realism"):
+            kind = "realism"
+        else:
+            return None
+        text = tail.strip().strip('"').strip()[:300]
+        if not text:
+            return None
+        return {"kind": kind, "focus": text}
+
+    async def _apply_focus_actions(self, agent: Agent, focus_specs: list[str],
+                                   new_memory: list) -> list[dict]:
+        focus_specs = focus_specs or []
+        if not focus_specs:
+            return []
+        from app.services.personal_goal_service import PersonalGoalService
+        svc = PersonalGoalService(self.session)
+        results: list[dict] = []
+        now_iso = datetime.utcnow().isoformat()
+        for spec in focus_specs:
+            parsed = self._parse_focus_spec(spec)
+            if not parsed:
+                new_memory.append({
+                    "type": "note",
+                    "content": (
+                        f"I tried to set a personal goal focus with an invalid format: {spec}. "
+                        f"Use [[FOCUS: survival|realism | short strategy]]."
+                    ),
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "focus", "ok": False, "spec": spec,
+                    "error": "expected 'survival|realism | short strategy'",
+                })
+                continue
+            goal = await svc.set_focus(
+                agent.id, parsed["kind"], parsed["focus"], commit=False
+            )
+            if goal is None:
+                results.append({
+                    "action": "focus", "ok": False, "kind": parsed["kind"],
+                    "error": "unknown goal",
+                })
+                continue
+            new_memory.append({
+                "type": "plan",
+                "content": f"I set my {parsed['kind']} goal focus: {parsed['focus']}",
+                "created_at": now_iso,
+            })
+            results.append({
+                "action": "focus", "ok": True,
+                "kind": parsed["kind"], "focus": parsed["focus"],
+            })
+            self._log_event("agent_goal_focus_set", agent.id, {
+                "kind": parsed["kind"], "focus": parsed["focus"],
+            })
+        return results
+
+    @classmethod
+    def _parse_news_spec(cls, spec: str) -> dict | None:
+        """Parse 'headline | resource=food; sentiment=-0.5; magnitude=-0.2'."""
+        raw = (spec or "").strip()
+        if not raw:
+            return None
+        if "|" in raw:
+            headline, tail = raw.split("|", 1)
+        else:
+            headline, tail = raw, ""
+        headline = headline.strip()
+        if not headline:
+            return None
+        fields = cls._parse_kv_spec(tail) if tail.strip() else {}
+        resource = (fields.get("resource") or fields.get("market") or "").strip() or None
+        try:
+            sentiment = float(fields.get("sentiment") or 0.0)
+        except (TypeError, ValueError):
+            sentiment = 0.0
+        magnitude_raw = fields.get("magnitude")
+        try:
+            magnitude = float(magnitude_raw) if magnitude_raw not in (None, "") else None
+        except (TypeError, ValueError):
+            magnitude = None
+        try:
+            expires_days = float(fields.get("expires_days") or 7.0)
+        except (TypeError, ValueError):
+            expires_days = 7.0
+        return {
+            "headline": headline[:500],
+            "category": (fields.get("category") or "general").strip()[:40],
+            "resource_type": resource,
+            "sentiment": max(-1.0, min(1.0, sentiment)),
+            "magnitude": magnitude,
+            "expires_days": max(0.0, expires_days),
+        }
+
+    async def _apply_news_actions(self, agent: Agent, news_specs: list[str],
+                                  new_memory: list) -> list[dict]:
+        news_specs = news_specs or []
+        if not news_specs:
+            return []
+        from app.services.market_service import MarketService, MarketError
+        service = MarketService(self.session)
+        now_iso = datetime.utcnow().isoformat()
+        results: list[dict] = []
+        for spec in news_specs:
+            parsed = self._parse_news_spec(spec)
+            if not parsed:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I tried to publish news with an invalid format: {spec}.",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "news", "ok": False, "spec": spec,
+                                "error": "expected 'headline | resource=...; sentiment=...'"})
+                continue
+            try:
+                news = await service.publish_news(
+                    **parsed, source="agent", agent_id=agent.id, commit=False,
+                )
+            except (MarketError, ValueError) as e:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I could not publish news '{parsed['headline']}': {e}",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "news", "ok": False,
+                                "headline": parsed["headline"], "error": str(e)})
+                continue
+            prices = news.get("price_at_publication") or {}
+            price_text = ", ".join(
+                f"{resource} {price}" for resource, price in list(prices.items())[:4]
+            ) or "no markets"
+            new_memory.append({
+                "type": "insight",
+                "content": (
+                    f"I published news: {news['headline']} "
+                    f"(sentiment {news['sentiment']}; prices at publication: {price_text}). "
+                    f"Others will decide how to react with their orders."
+                ),
+                "created_at": now_iso,
+            })
+            self._log_event("agent_news_published", agent.id, {
+                "news_id": news["id"], "headline": news["headline"],
+                "resource_type": news["resource_type"],
+                "price_at_publication": prices,
+            })
+            results.append({"action": "news", "ok": True, "news_id": news["id"],
+                            "headline": news["headline"],
+                            "price_at_publication": prices})
+        return results
+
+    @classmethod
+    def _parse_order_spec(cls, spec: str) -> dict | None:
+        """Parse 'Aya | side=sell; resource=water; quantity=2; price=1.5'."""
+        if "|" not in (spec or ""):
+            return None
+        human_ref, tail = spec.split("|", 1)
+        human_ref = human_ref.strip()
+        fields = cls._parse_kv_spec(tail)
+        side = (fields.get("side") or "").strip().lower()
+        resource = (fields.get("resource") or "").strip()
+        try:
+            quantity = float(fields.get("quantity") or 0)
+            price = float(fields.get("price") or fields.get("limit_price") or 0)
+        except (TypeError, ValueError):
+            return None
+        if not human_ref or side not in ("buy", "sell") or not resource:
+            return None
+        if quantity <= 0 or price <= 0:
+            return None
+        return {"human": human_ref, "side": side, "resource": resource,
+                "quantity": quantity, "price": price}
+
+    @staticmethod
+    def _parse_produce_spec(spec: str) -> dict | None:
+        text = (spec or "").strip()
+        if not text:
+            return None
+        title = ""
+        body = text
+        if "|" in text:
+            title, body = text.split("|", 1)
+            title = title.strip()
+        fields: dict[str, str] = {}
+        for part in body.split(";"):
+            if "=" not in part:
+                continue
+            key, value = part.split("=", 1)
+            fields[key.strip().lower()] = value.strip()
+        output = fields.get("output") or fields.get("resource")
+        unit = fields.get("unit") or "piece"
+        try:
+            quantity = float(fields.get("quantity", "1"))
+        except (TypeError, ValueError):
+            return None
+        requirements: dict = {}
+        for pair in (fields.get("requirements") or "").split(","):
+            pair = pair.strip()
+            if "=" not in pair:
+                continue
+            key, value = pair.split("=", 1)
+            key, value = key.strip(), value.strip()
+            if not key:
+                continue
+            try:
+                requirements[key] = float(value)
+            except ValueError:
+                requirements[key] = value
+        verification = [
+            item.strip() for item in
+            (fields.get("verify") or fields.get("verification") or "").split(",")
+            if item.strip()
+        ]
+        if not output or not requirements or not verification:
+            return None
+        return {
+            "title": title or f"Produce {quantity:g} {unit} {output}",
+            "output_resource": output,
+            "quantity": quantity,
+            "unit": unit,
+            "requirements": requirements,
+            "verification": verification,
+        }
+
+    async def _apply_production_goals(self, agent: Agent, produce_specs: list[str],
+                                      new_memory: list) -> list[dict]:
+        produce_specs = produce_specs or []
+        if not produce_specs:
+            return []
+        from app.services.production_service import ProductionService, ProductionError
+        from app.core.task_spec import TaskSpecError
+
+        service = ProductionService(self.session)
+        now_iso = datetime.utcnow().isoformat()
+        results: list[dict] = []
+        for spec in produce_specs:
+            parsed = self._parse_produce_spec(spec)
+            if not parsed:
+                new_memory.append({
+                    "type": "note",
+                    "content": (
+                        "I tried to commission production with an invalid specification: "
+                        f"{spec}. Use [[PRODUCE: title | output=...; quantity=...; unit=...; "
+                        "requirements=key=value, ...; verify=criterion, ...]]."
+                    ),
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "produce", "ok": False, "spec": spec,
+                    "error": "expected title | output=...; quantity=...; unit=...; "
+                             "requirements=k=v,...; verify=criterion,...",
+                })
+                continue
+            try:
+                goal = await service.plan_goal(
+                    agent.id, parsed["output_resource"], parsed["quantity"],
+                    parsed["unit"], parsed["requirements"], parsed["verification"],
+                    title=parsed["title"], commit=False,
+                )
+            except (ProductionError, TaskSpecError, ValueError) as exc:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I could not plan production '{parsed['title']}': {exc}",
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "produce", "ok": False,
+                    "title": parsed["title"], "error": f"{type(exc).__name__}: {exc}",
+                })
+                continue
+            report = goal["report"]
+            results.append({
+                "action": "produce", "ok": True, "goal_id": goal["id"],
+                "title": goal["title"], "status": goal["status"],
+                "feasible": report["feasible"],
+                "ready_to_execute": report["ready_to_execute"],
+                "blockers": report["blockers"],
+            })
+            new_memory.append({
+                "type": "plan",
+                "content": (
+                    f"I commissioned production goal #{goal['id']} '{goal['title']}' "
+                    f"({goal['output_quantity']:g} {goal['output_unit']} "
+                    f"{goal['output_resource']}): feasible={report['feasible']}, "
+                    f"ready={report['ready_to_execute']}"
+                    + (f"; blockers: {'; '.join(report['blockers'])}"
+                       if report["blockers"] else "")
+                ),
+                "created_at": now_iso,
+            })
+        return results
+
+    @staticmethod
+    def _parse_delegate_spec(spec: str) -> dict | None:
+        text = (spec or "").strip()
+        if not text:
+            return None
+        title = ""
+        body = text
+        if "|" in text:
+            title, body = text.split("|", 1)
+            title = title.strip()
+        fields: dict[str, str] = {}
+        for part in body.split(";"):
+            if "=" not in part:
+                continue
+            key, value = part.split("=", 1)
+            fields[key.strip().lower()] = value.strip()
+        client = fields.get("client")
+        supplier = fields.get("supplier")
+        output = fields.get("output") or fields.get("resource")
+        unit = fields.get("unit") or "piece"
+        if not client or not supplier or not output:
+            return None
+        try:
+            quantity = float(fields.get("quantity", "1"))
+            deadline_hours = float(fields.get("deadline_hours", "720"))
+            payment_amount = float(fields.get("payment_amount", "0") or 0)
+        except (TypeError, ValueError):
+            return None
+        requirements: dict = {}
+        for pair in (fields.get("requirements") or "").split(","):
+            pair = pair.strip()
+            if "=" not in pair:
+                continue
+            key, value = pair.split("=", 1)
+            key, value = key.strip(), value.strip()
+            if not key:
+                continue
+            try:
+                requirements[key] = float(value)
+            except ValueError:
+                requirements[key] = value
+        verification = [
+            item.strip() for item in
+            (fields.get("verify") or fields.get("verification") or "").split(",")
+            if item.strip()
+        ]
+        if not requirements or not verification:
+            return None
+        return {
+            "title": title or f"Delegated production: {quantity:g} {unit} {output}",
+            "client": client,
+            "supplier": supplier,
+            "output_resource": output,
+            "quantity": quantity,
+            "unit": unit,
+            "requirements": requirements,
+            "verification": verification,
+            "deadline_hours": deadline_hours,
+            "payment_resource": fields.get("payment_resource") or None,
+            "payment_amount": payment_amount,
+        }
+
+    async def _apply_production_delegations(self, agent: Agent, delegate_specs: list[str],
+                                            new_memory: list) -> list[dict]:
+        delegate_specs = delegate_specs or []
+        if not delegate_specs:
+            return []
+        from sqlalchemy import select as sa_select
+        from app.models.models import Agent as AgentModel
+        from app.services.contract_service import ContractService, ContractError
+        from app.services.ledger_service import LedgerError
+        service = ContractService(self.session)
+        now_iso = datetime.utcnow().isoformat()
+        results: list[dict] = []
+        for spec in delegate_specs:
+            parsed = self._parse_delegate_spec(spec)
+            if not parsed:
+                new_memory.append({
+                    "type": "note",
+                    "content": (
+                        "I tried to delegate production with an invalid specification: "
+                        f"{spec}. Use [[DELEGATE: title | client=...; supplier=...; "
+                        "output=...; quantity=...; unit=...; requirements=k=v,...; "
+                        "verify=criterion,...; deadline_hours=...; payment_resource=...; "
+                        "payment_amount=...]]."
+                    ),
+                    "created_at": now_iso,
+                })
+                results.append({"action": "delegate", "ok": False, "spec": spec,
+                                "error": "invalid DELEGATE marker"})
+                continue
+            supplier_ref = str(parsed["supplier"]).strip()
+            supplier_id: int | None = None
+            if supplier_ref.isdigit():
+                supplier_id = int(supplier_ref)
+            else:
+                agent_rows = list((await self.session.execute(
+                    sa_select(AgentModel)
+                )).scalars().all())
+                for candidate in agent_rows:
+                    if candidate.name.lower() == supplier_ref.lower() or \
+                            candidate.name.lower().startswith(supplier_ref.lower()):
+                        supplier_id = candidate.id
+                        break
+            if supplier_id is None:
+                results.append({"action": "delegate", "ok": False,
+                                "error": f"supplier controller '{supplier_ref}' not found"})
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I could not delegate production: supplier '{supplier_ref}' not found.",
+                    "created_at": now_iso,
+                })
+                continue
+            try:
+                contract = await service.create_production_contract(
+                    agent.id, parsed["client"], supplier_id,
+                    parsed["output_resource"], parsed["quantity"], parsed["unit"],
+                    parsed["requirements"], parsed["verification"],
+                    title=parsed["title"], deadline_hours=parsed["deadline_hours"],
+                    payment_resource=parsed["payment_resource"],
+                    payment_amount=parsed["payment_amount"],
+                )
+            except (ContractError, LedgerError, ValueError) as exc:
+                results.append({"action": "delegate", "ok": False,
+                                "title": parsed["title"],
+                                "error": f"{type(exc).__name__}: {exc}"})
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I could not delegate '{parsed['title']}': {exc}",
+                    "created_at": now_iso,
+                })
+                continue
+            results.append({
+                "action": "delegate", "ok": True,
+                "agreement_id": contract["agreement_id"],
+                "status": contract["status"], "title": parsed["title"],
+                "goal_id": contract.get("goal_id"),
+            })
+            new_memory.append({
+                "type": "plan",
+                "content": (
+                    f"I proposed delegated production contract #{contract['agreement_id']} "
+                    f"'{parsed['title']}' to controller #{supplier_id}; status={contract['status']}"
+                ),
+                "created_at": now_iso,
+            })
+        return results
+
+    async def _apply_market_orders(self, agent: Agent, order_specs: list[tuple[str, str]],
+                                   new_memory: list) -> list[dict]:
+        order_specs = order_specs or []
+        if not order_specs:
+            return []
+        from app.models.models import Human
+        from app.services.market_service import MarketService, MarketError
+        humans = list((await self.session.execute(
+            select(Human).where(Human.controller_agent_id == agent.id, Human.alive == True)
+        )).scalars().all())
+        service = MarketService(self.session)
+        now_iso = datetime.utcnow().isoformat()
+        results: list[dict] = []
+        for human_ref, tail in order_specs:
+            parsed = self._parse_order_spec(f"{human_ref} | {tail}")
+            if not parsed:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I tried to place a market order with an invalid format: {human_ref} | {tail}.",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "order", "ok": False,
+                                "error": "expected 'human | side=buy|sell; resource=...; quantity=...; price=...'"})
+                continue
+            human = self._find_controlled_human(humans, parsed["human"])
+            if not human:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I tried to trade as '{parsed['human']}', but that human is not under my control.",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "order", "ok": False,
+                                "human": parsed["human"], "error": "human not under my control"})
+                continue
+            try:
+                order = await service.place_order(
+                    agent.id, human.id, parsed["resource"], parsed["side"],
+                    parsed["quantity"], parsed["price"], commit=False,
+                )
+            except (MarketError, ValueError) as e:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I could not place a market order for {human.name}: {e}",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "order", "ok": False,
+                                "human": human.name, "error": str(e)})
+                continue
+            trades = order.get("trades") or []
+            trade_text = (
+                ", ".join(f"{t['quantity']} @ {t['price']}" for t in trades)
+                if trades else "resting in the order book"
+            )
+            new_memory.append({
+                "type": "plan",
+                "content": (
+                    f"I placed a {order['side']} market order for {human.name}: "
+                    f"{order['quantity']} {order['resource']} at {order['limit_price']} "
+                    f"({order['status']}; {trade_text})."
+                ),
+                "created_at": now_iso,
+            })
+            self._log_event("agent_market_order", agent.id, {
+                "order_id": order["id"], "human_id": human.id,
+                "side": order["side"], "resource": order["resource"],
+                "status": order["status"], "trades": len(trades),
+            })
+            results.append({"action": "order", "ok": True, **order})
+        return results
+
+    async def _apply_contract_actions(self, agent: Agent, loan_specs: list[str],
+                                      sign_ids: list[int], repay_ids: list[int],
+                                      new_memory: list,
+                                      trade_specs: list[str] | None = None,
+                                      contract_specs: list[str] | None = None) -> list[dict]:
+        trade_specs = trade_specs or []
+        contract_specs = contract_specs or []
+        if not loan_specs and not sign_ids and not repay_ids and not trade_specs and not contract_specs:
+            return []
+        from app.services.contract_service import ContractService, ContractError
+        from app.services.ledger_service import LedgerError
+        svc = ContractService(self.session)
+        results: list[dict] = []
+        now_iso = datetime.utcnow().isoformat()
+
+        for spec in contract_specs:
+            fields = self._parse_contract_spec(spec)
+            try:
+                if not fields["program_id"]:
+                    raise ValueError("program_id is required")
+                program_id = int(fields["program_id"])
+                result = await svc.create_program_contract(
+                    agent.id, program_id, fields["parties"],
+                    fields["title"], params=fields["params"],
+                )
+                params_text = f" params={fields['params']}" if fields["params"] else ""
+                new_memory.append({
+                    "type": "plan",
+                    "content": (
+                        f"I proposed program contract #{result['agreement_id']} for program {program_id} "
+                        f"({fields['title'] or 'untitled'}): status {result['status']}{params_text}."
+                        + (f" Error: {result['error']}" if result.get("error") else "")
+                    ),
+                    "created_at": now_iso,
+                })
+                results.append({"action": "contract", **result})
+                self._log_event("agent_program_contract_proposed", agent.id, {
+                    "agreement_id": result["agreement_id"],
+                    "program_id": program_id,
+                    "status": result["status"],
+                })
+            except (ContractError, LedgerError, ValueError) as e:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"My program contract proposal failed: {e}",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "contract", "ok": False, "error": str(e)})
+
+        for spec in trade_specs:
+            fields = self._parse_trade_spec(spec)
+            try:
+                give_amount = float(fields["give_amount"])
+                receive_amount = float(fields["receive_amount"])
+                result = await svc.create_trade(
+                    agent.id, fields["party_a"], fields["give_resource"], give_amount,
+                    fields["party_b"], fields["receive_resource"], receive_amount,
+                    fields["title"],
+                )
+                new_memory.append({
+                    "type": "plan",
+                    "content": f"I proposed trade #{result['agreement_id']} ({fields['title']}): status {result['status']}.",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "trade", **result})
+                self._log_event("agent_trade_proposed", agent.id, {
+                    "agreement_id": result["agreement_id"], "status": result["status"],
+                })
+            except (ContractError, LedgerError, ValueError) as e:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"My trade proposal failed: {e}",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "trade", "ok": False, "error": str(e)})
+
+        for spec in loan_specs:
+            fields = self._parse_loan_spec(spec)
+            try:
+                amount = float(fields["amount"])
+                due_hours = float(fields["due_hours"])
+                interest = float(fields["interest"] or 0)
+                collateral_resource = fields.get("collateral_resource") or None
+                collateral_amount = float(fields.get("collateral_amount") or 0)
+                grace_hours = (
+                    float(fields["grace_hours"]) if fields.get("grace_hours") else None
+                )
+                result = await svc.create_loan(
+                    agent.id, fields["lender"], fields["borrower"], fields["resource"],
+                    amount, due_hours, interest, fields["title"],
+                    collateral_resource=collateral_resource,
+                    collateral_amount=collateral_amount,
+                    grace_hours=grace_hours,
+                )
+                collateral_note = (
+                    f" with collateral {collateral_amount:g} {collateral_resource}"
+                    if collateral_resource else ""
+                )
+                new_memory.append({
+                    "type": "plan",
+                    "content": (
+                        f"I proposed loan agreement #{result['agreement_id']} ({fields['title']})"
+                        f"{collateral_note}: status {result['status']}."
+                    ),
+                    "created_at": now_iso,
+                })
+                results.append({"action": "loan", **result})
+                self._log_event("agent_loan_proposed", agent.id, {
+                    "agreement_id": result["agreement_id"], "status": result["status"],
+                })
+            except (ContractError, LedgerError, ValueError) as e:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"My loan proposal failed: {e}",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "loan", "ok": False, "error": str(e)})
+
+        for aid in sign_ids:
+            try:
+                result = await svc.sign(aid, agent.id)
+                note = f"I signed agreement #{aid}; status is now {result['status']}."
+                if result.get("error"):
+                    note += f" Error: {result['error']}"
+                new_memory.append({
+                    "type": "plan",
+                    "content": note,
+                    "created_at": now_iso,
+                })
+                results.append({"action": "sign", **result})
+                self._log_event("agent_agreement_signed", agent.id, {
+                    "agreement_id": aid, "status": result["status"],
+                })
+            except (ContractError, LedgerError) as e:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I could not sign agreement #{aid}: {e}",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "sign", "ok": False, "agreement_id": aid, "error": str(e)})
+
+        for aid in repay_ids:
+            try:
+                result = await svc.repay(aid, agent.id)
+                new_memory.append({
+                    "type": "plan",
+                    "content": f"I repaid loan agreement #{aid}.",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "repay", **result})
+                self._log_event("agent_loan_repaid", agent.id, {"agreement_id": aid})
+            except (ContractError, LedgerError) as e:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I could not repay agreement #{aid}: {e}",
+                    "created_at": now_iso,
+                })
+                results.append({"action": "repay", "ok": False, "agreement_id": aid, "error": str(e)})
+        return results
 
     async def _append_memory(self, agent: Agent, entries: list[dict]) -> None:
         if not entries:

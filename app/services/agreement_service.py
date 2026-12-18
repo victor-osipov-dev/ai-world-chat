@@ -46,7 +46,7 @@ class AgreementService:
             .where(AgreementParticipant.agreement_id == agreement_id)
             .where(AgreementParticipant.agent_id == agent_id)
         )
-        if existing.scalar_one_or_or_none():
+        if existing.scalar_one_or_none():
             return None
         
         participant = AgreementParticipant(

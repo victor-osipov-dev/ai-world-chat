@@ -32,7 +32,11 @@ python run.py
 ┌─────────────────────────────────────┐
 │   Agent Service │ Chat Service      │
 │   Program Svc   │ Agreement Svc     │
-│   Scheduler     │ LLM Service       │
+│   World Svc     │ Ledger Svc        │
+│   Demography    │ Scenario Service  │
+│   Market Svc    │ Android Service   │
+│   Scheduler     │ Production Svc    │
+│   Parameters    │ LLM Service       │
 └─────────────────────────────────────┘
                  │
 ┌─────────────────────────────────────┐
@@ -45,7 +49,10 @@ python run.py
 ### Agents
 - `GET /api/agents` - List all agents
 - `POST /api/agents` - Create new agent
-- `GET /api/agents/{id}` - Get agent details
+- `GET /api/agents/{id}` - Get agent details (including its two personal goals)
+- `GET /api/agents/{id}/goals` - The agent's mandatory goals (`survival`, `realism`) with live progress (`?evaluate=false` to skip re-scoring)
+- `POST /api/agents/{id}/goals/evaluate` - Re-score both goals from the current simulation state
+- `POST /api/agents/{id}/goals/focus` - Set a goal's strategic focus (body: `{"kind": "survival", "focus": "Store water"}`; empty focus clears it)
 - `POST /api/agents/{id}/wake` - Wake agent (one turn)
 
 ### Chat
@@ -63,9 +70,712 @@ python run.py
 
 ### Scheduler
 - `GET /api/scheduler/stats` - Get statistics
-- `POST /api/scheduler/tick` - Execute one tick
+- `POST /api/scheduler/tick` - Execute one tick (advances simulation clock)
 - `POST /api/scheduler/start` - Start scheduler
 - `POST /api/scheduler/stop` - Stop scheduler
+
+### World (real geography + simulation clock)
+- `GET /api/world/state` - Simulation time, origin, regions, deposits, humans, conservation audit
+- `POST /api/world/advance` - Advance simulation clock (body: `{"minutes": 60}`)
+- `GET /api/world/humans` - List humans (optional `controller_agent_id`)
+- `GET /api/world/map?layer=land|land_110m|lakes|rivers|countries` - Natural Earth GeoJSON layers
+- `GET /api/world/ledger/audit` - Double-entry resource conservation audit
+- `GET /api/programs/{id}/versions` - Immutable program version history
+- `GET /api/programs/{id}/versions/diff?from_version=&to_version=` - Unified diff between two versions (default: previous → latest; `to_version=1` compares against an empty file)
+- `POST /api/programs/{id}/versions/{version}/rollback` - Roll back as a new version
+- `POST /api/programs/{id}/versions/{version}/sign` - Sign (approve) one exact version (body: `{"agent_id": 1, "note": "..."}`; idempotent)
+- `GET /api/programs/{id}/versions/{version}/signatures` - Signatures of one version, with signer names
+- `GET /api/programs/{id}/signatures/verify?version=` - Re-verify signatures against the stored snapshots (detects drift/forgery)
+- `GET /api/system/migrations` - Schema migration status (applied/pending versions)
+- `GET /api/system/parameters` - Every simulation parameter with its unit and real-world source (optional `?group=physiology`)
+- `GET /api/world/agreements` - List agreements, ledger-backed loans, trades and program contracts
+- `POST /api/world/agreements/loan` - Propose a loan between two simulated humans (optional `collateral_resource`, `collateral_amount`, `grace_hours`)
+- `POST /api/world/agreements/trade` - Propose a spot trade (resource for resource) between two humans
+- `POST /api/world/agreements/contract` - Propose a program contract (body: `{"creator_agent_id": 1, "program_id": 2, "parties": ["Aya", "Mala"], "title": "...", "params": {...}}`)
+- `POST /api/world/agreements/{id}/sign` - Sign a proposed loan/trade/program contract (executes when all parties signed)
+- `POST /api/world/agreements/{id}/repay` - Repay an active/overdue loan (releases collateral from escrow)
+- `POST /api/world/agreements/{id}/execute` - Retry a failed program contract after fixing its program
+- `POST /api/world/travel` - Send a human to another region (body: `{"human_id": 1, "region": "lake_victoria"}`)
+- `GET /api/world/metrics` - Population, inequality (Gini), economy, contracts, mobility, institutions, personal goals and conservation metrics
+- `GET /api/world/personal-goals` - Fresh survival + realism scores for every controller (progress bars in the UI)
+- `GET /api/world/demography` - Age structure, births, deaths and pregnancies
+- `GET /api/world/scenarios` - What-if presets and every configurable scenario setting
+- `GET /api/world/settings` / `POST /api/world/settings` - Read or change scenario knobs (body: `{"changes": {"demography.fertility_multiplier": 0.01}}`)
+- `POST /api/world/settings/reset` - Remove overrides and return to defaults
+- `POST /api/world/scenarios/{name}/run` - Compare a preset against the baseline on two isolated fresh worlds (body: `{"days": 7, "agent_count": 1, "pool_size": 5, "random_seed": 42}`)
+- `GET /api/world/markets` - Market prices, change vs base, volume, trades, open orders, active news, recent trades
+- `GET /api/world/markets/{resource}/history` - Recorded price points with their cause (`news`/`orders`/`tick`)
+- `POST /api/world/markets/orders` - Place a limit order (body: `{"agent_id": 1, "human_id": 1, "resource": "water", "side": "sell", "quantity": 1, "limit_price": 1.5}`)
+- `POST /api/world/markets/orders/{id}/cancel` - Cancel an open order and release its escrow (body: `{"agent_id": 1}`)
+- `GET /api/world/news` / `POST /api/world/news` - List or publish news (body: `{"headline": "...", "resource_type": "food", "sentiment": -1, "magnitude": -0.3, "expires_days": 7}`)
+- `GET /api/world/androids` - Android workers, energy/status, production and effective labor share
+- `GET /api/world/equipment` - Per-unit equipment condition (0-100), `unit_index`/`unit_key`, status, wear/use counts, breakdowns, repairs and service timestamps (optional `?controller_agent_id=`)
+- `GET /api/world/events` - Controller event journal with `pending`/`processed`/`all` filter, event type, pagination, pending/processed totals, pending counts by event type and time span (omit `controller_agent_id` for all controllers)
+- `POST /api/world/events/ack` - Acknowledge pending controller events (body: `{"controller_agent_id": 1, "event_ids": [1, 2]}` or `{"up_to_minute": 1200}`; omitted filters acknowledge all pending for that controller)
+- `GET /api/world/logistics` - Carrying capacities, regional warehouses, logistics shipments, in-transit custody balances (optional `?controller_agent_id=&status=&limit=`)
+- `GET /api/world/warehouses` / `GET /api/world/shipments` - Warehouse stock by region or shipment trips with porter, vehicle, departure/arrival and custody state
+- `POST /api/world/androids` - Build one android for a controller (body: `{"agent_id": 1, "region": "omo_kibish"}`); materials are consumed through the ledger
+- `GET /api/world/production/processes` - Scientific process registry with validation and mass balances
+- `GET /api/world/production/processes/{id}` - One process definition with inputs/outputs, limits, sources and mass balance
+- `GET /api/world/production/actions?kind=&detail=coarse|fine` - Atomic operation vocabulary and hybrid-depth expansion
+- `POST /api/world/production/goals` - Plan a production goal into an AND/OR dependency graph and completeness report (body: `{"controller_agent_id": 1, "output_resource": "shovel", "quantity": 1, "unit": "piece", "requirements": {"handle_material": "ash"}, "verification": ["functional_ok"]}`)
+- `GET /api/world/production/goals` / `GET /api/world/production/goals/{id}` - List or inspect goals with nodes, typed edges, operations and report
+- `GET /api/world/production/goals/{id}/report` - Objective completeness report against live world state (design/resources/readiness/research/logistics/production/verification)
+- `POST /api/world/production/goals/{id}/execute` - Execute concrete atomic instructions through the simulator; products/byproducts are credited only with process provenance
+- `POST /api/world/production/goals/{id}/schedule` - Schedule all operations on the simulation clock as a dependency DAG (independent branches run in parallel) with per-human work blocks (`{"start_minute": ...}` optional); progress then happens autonomously during `POST /api/world/advance`, including automatic recovery (reschedule on actor loss, replan on input deficit)
+- `POST /api/world/agreements/production` - Propose a delegated production contract (client human, supplier controller, product spec, deadline, optional escrow payment); supplier signs via `POST /api/world/agreements/{id}/sign`
+- `POST /api/world/pool` - Grow a controller's living human pool (body: `{"agent_id": 1, "size": 25}`, 2–100); newcomers are provisioned from local deposits via the ledger
+- `GET /api/llm/status` - Active LLM provider (local or `jcode`) and availability
+
+Advancing the clock also resolves routine actions automatically (sleep, eating, drinking,
+foraging, hunting, travel, health), completes human journeys, and enforces loans: due loans
+become overdue, and after the grace period (`LOAN_GRACE_HOURS`, default 24) a defaulted loan
+seizes escrowed collateral to the lender, collects the borrower's remaining holdings of the loan
+resource up to the amount due, records any shortfall, and wakes both controllers.
+
+Programs receive a read-only world snapshot through the `world_api` module (`world_api.data()`,
+`world_api.my_humans()`, ...) and can queue ledger-backed transfers with
+`world_api.transfer(from_human, to_human, resource, amount, reason)`. Transfers are validated and
+executed only for humans controlled by the agent running the program. When a program runs as a
+program contract, `world_api.contract()` returns its agreement id, title, params and signed
+parties, and transfers may only come from those parties.
+
+On startup `init_db()` creates missing tables and then runs the lightweight migrations in
+`app/core/migrator.py` (ordered, idempotent, recorded in `schema_migrations`, including composite
+indexes for hot simulation queries). The migrator ships helpers for harder SQLite changes:
+`add_column_if_missing`, `rename_column_if_exists`, `drop_column_if_exists` and `rebuild_table`
+(recreate a table with a new schema while copying mapped rows, optionally filtered). Migration 4
+(`equipment_per_unit`) rebuilds `equipment_states` into per-unit rows, preserving legacy records as
+unit #1. Each version
+of a program is an immutable snapshot; the dashboard's **Versions** button lists snapshots,
+shows the unified diff of each change and lets the selected agent sign a version. A signature
+binds the agent to that exact snapshot digest and can be re-verified later
+(`/api/programs/{id}/signatures/verify`), so changed or forged content is detected.
+
+### Population experiments (2–100 humans per controller)
+
+Set `SEED_POOL_SIZE=25` in `.env` for a fresh world so every active controller starts
+with 25 humans (2–100), or grow a live pool via `POST /api/world/pool` / the UI form.
+
+Run isolated fresh-world experiments across pool sizes (routine economy without LLM calls):
+
+```bash
+python scripts/run_population_experiment.py --sizes 2,5,10,25,50,100 --days 7 --agents 1
+```
+
+Reports are written to `data/experiments/pool_experiment.json` and `.md` (survival,
+health, food/water totals, Gini inequality, transactions, conservation).
+
+### Demography and what-if scenarios
+
+Humans age from their exact birth minute, die from an age-dependent mortality curve,
+conceive when a living, healthy adult pair shares a region, carry a pregnancy in
+`strategic_plan.pregnancy`, and give birth to a child that inherits the mother's
+controller, health and skills. Every birth goes through `WorldService.spawn_human`,
+so it is provisioned from local deposits via the double-entry ledger - no resource is
+ever minted.
+
+Children record their biological mother and father, and conceiving pairs form a
+pair-bond (`mother_id`, `father_id`, `spouse_id` on `humans`, added to existing
+databases by migration 3). Close kin (shared parent, parent/child) never conceive.
+The metrics include a `family` block (couples, partnered adults, births with known
+parents, distinct mothers, average children per mother, largest sibship, orphans).
+
+Scenario knobs are stored in `world_settings` and validated by `ScenarioService`
+(`demography.fertility_multiplier`, `demography.mortality_multiplier`,
+`demography.gestation_days`, ages, health threshold, ...). Presets include
+`baseline`, `birth_rate_minimum` (fertility 0.01), `population_boom`,
+`high_mortality` (10x), `rapid_generations` (30-day gestation lab shortcut),
+`market_news` (news delivered to agents) and `androids` (1 android per controller).
+
+Compare a scenario against the baseline on identical fresh worlds:
+
+```bash
+python scripts/run_scenario_experiment.py --scenarios birth_rate_minimum,high_mortality --days 30 --pool 10
+# PowerShell-safe custom settings:
+python scripts/run_scenario_experiment.py --scenarios baseline --days 7 --pool 2 --settings-file my_settings.json
+```
+
+Reports are written to `data/experiments/scenario_experiment.json` and `.md`; both
+runs use the same random seed and pool size, so deltas come only from the scenario.
+The dashboard's "Scenario experiment (what-if)" control does the same through the API.
+The `market_news` preset publishes deterministic news (a drought and a fishing
+discovery) at the start of the variant run.
+
+### Markets and news
+
+The market is a barter limit-order book: each market trades one resource against a
+numeraire (for example water priced in food). Placing an order locks the offered
+resource in a `market_escrow` account; matching transfers both legs through the
+ledger (`market_trade`), refunds any price improvement to the buyer, and
+cancellation releases the escrow. No resource is minted.
+
+Prices are emergent, not computed from news: after a trade the price is the last
+executed trade price; before any trade it is the midpoint of the best bid/ask (or
+the only side), otherwise the base price. News is information for the agents (and
+is recorded with the prices at publication), and it can target one resource or the
+whole market and expires after a number of days. Only the orders and trades that
+agents decide to place move the market - there is no "news → price" formula.
+
+```bash
+# Deliver a news shock to two identical fresh worlds (prices stay equal
+# without agent decisions; the report shows the active news)
+python scripts/run_scenario_experiment.py --scenarios market_news --days 1 --pool 2
+```
+
+Agents see the headlines in their prompt and trade with the `[[ORDER: ...]]` marker
+(or publish more news with `[[NEWS: ...]]`); the dashboard shows prices, trades and
+active news. A real order moves the quote: for example a buy order for 1 water at
+price 2 moves the water quote from 0.6 to 2.0, and the next match executes at the
+resting order's price.
+
+### Androids
+
+Androids are a separate population of non-human workers (`androids` table): they do
+not eat, drink, age or reproduce and do not count toward the 2-100 human pool. They
+are bounded by energy: working drains it, idle time recharges it, and at zero they
+stop and wake their controller.
+
+Androids are deliberately rare and expensive, like real humanoid robots: one unit
+consumes 60 kg iron, 15 kg copper, 5 kg cobalt, 8 kg timber and 200 L water through
+the ledger (deposit -> factory -> consumption), represents ~1500 human-hours of
+low-volume assembly, and a controller can own at most one. Its 2.3 kWh battery at
+0.5 kW gives a short working day, and its labor equivalent is 0.5 humans, not a
+super-worker. Conservation holds and no `genesis` is created. While working, it
+extracts resources from the deposits of its region and transfers them to the
+controller's humans (or keeps them on its own account if it has none).
+
+The `androids` scenario preset adds one android per controller; metrics report
+working/recharging/depleted counts, energy, total production and a labor-market
+summary (human workers, android equivalent workers, effective workers, android
+share). Example from a 1-day run: effective workers `2 -> 2.5`, android production
+`1.61`, ledger balanced.
+
+Agent markers for the simulation: `[[PLAN: name | plan]]`,
+`[[TIME_PLAN: name | sleep=8, foraging=8, ...]]`, `[[MOVE: name | region]]`,
+`[[TRADE: from=...; give=...; amount=...; to=...; receive=...; receive_amount=...]]`,
+`[[LOAN: lender=...; borrower=...; resource=...; amount=...; due_hours=...; interest=...; collateral_resource=...; collateral_amount=...; grace_hours=...]]`,
+`[[CONTRACT: program_id=...; parties=A, B; title=...; key=value...]]`,
+`[[SIGN: id]]`, `[[REPAY: id]]`, `[[FOCUS: survival|realism | short strategy]]`,
+`[[ORDER: human | side=buy|sell; resource=water; quantity=1; price=1.5]]`,
+`[[NEWS: headline | resource=food; sentiment=-0.6; magnitude=-0.3; expires_days=7]]`,
+`[[PRODUCE: title | output=shovel; quantity=1; unit=piece; requirements=handle_material=ash, blade_size_mm=200x280x2; verify=functional_ok]]`,
+`[[DELEGATE: title | client=Aya; supplier=2; output=stone_axe; quantity=1; unit=piece; requirements=handle_length_m=0.45, edge=sharp; verify=edge_sharp; deadline_hours=168; payment_resource=fish; payment_amount=2]]`.
+
+## Production goals, dependency graph and execution
+
+A production goal is validated against the nine-section `TaskSpec` standard
+(`app/core/task_spec.py`): goal, result requirements, inputs, preconditions,
+operations, actors, physical constraints, outputs and verification. Incomplete
+orders (missing quantity, unit, requirements or verification) are rejected with
+the list of undefined parameters.
+
+`ProductionService` recursively decomposes the goal through verified processes
+from the scientific registry (`app/core/process_registry.py` and
+`app/core/processes_shovel.py`) into a directed AND/OR graph:
+
+- input/equipment requirement groups are ANDed; alternatives inside a group are
+  ORed, and rejected alternatives stay in the graph with their reasons;
+- shared products/processes are represented once (one forge hearth serves blade
+  and rivet; one hammerstone serves both knapping operations);
+- natural deposits are the bootstrap boundary; distant deposits become explicit
+  `transport_material` logistics tasks (one porter walks a round trip at
+  5 km/h × 6 h/day); unknown data (e.g. ore grade) becomes an explicit
+  `research_assay` task with a physical assay model instead of a guessed
+  coefficient;
+- every process has a concrete nine-section task spec and atomic operations from
+  the 35-action vocabulary across 15 categories (hybrid `coarse`/`fine` depth);
+- process definitions record scientific/technical sources, limits, quality
+  controls, confidence and a verified mass balance; unverified hypotheses are
+  never selected.
+
+Operations separate elapsed time from direct human labour (e.g. air-drying an
+ash handle takes 270 days elapsed with only 10 minutes of supervision). Large
+operations can use a crew: qualified living humans split the labour hours
+according to their competencies and available energy. Execution consumes inputs
+and credits outputs/byproducts through ledger transactions of kind `production`
+carrying `process_id` and the consumed input transaction ids; the audit reports
+`unproven_production` and any imbalance. The agent marker `[[PRODUCE: ...]]`
+commissions a goal from a normal LLM turn.
+
+The steel bayonet-shovel chain (`app/core/processes_shovel.py` +
+`app/core/processes_heavy.py`) has two documented routes: a bootstrap route
+(manual ore beneficiation, charcoal from wood in an earth clamp, clay-and-stone
+bloomery, forging/hardening/tempering, stone-axe ash-handle woodworking with
+270-day air drying, linseed-oil pressing/coating, rivet forging, assembly) and
+a modern industrial BF-BOF route (coking, lime calcination, blast furnace, BOF,
+continuous casting + hot rolling, industrial blanking/heat treatment, steel-saw
+cutting and oil pressing). Every industrial machine — coke oven, lime kiln,
+blast furnace, BOF converter, caster/rolling mill, oxygen plant, press/shear,
+heat-treatment furnace, forge furnace, rivet hammer, wood lathe, oil press,
+crusher, blower, power hammer — is now built by its own ledgered construction
+process from clay, cobble and bloom iron (`processes_heavy.py`); oxygen comes
+from atmospheric air extraction + air separation in a built oxygen plant.
+Requests may specify `route=industrial` (or `high_tech`/`modern`) to select the
+higher-tech reachable processes/equipment, or `route=bootstrap` to prefer
+low-tech options; by default the registry order (bootstrap-first) is kept. No
+factory or tool is ever created for free.
+
+Demo runs (isolated fresh temp worlds):
+
+```bash
+python scripts/run_production_demo.py          # stone axe: plan + verified execution
+python scripts/run_shovel_demo.py              # steel shovel: bootstrap vs industrial route
+python scripts/run_parallel_recovery_demo.py   # parallel DAG + research/logistics + recovery
+python scripts/run_breakdown_repair_demo.py    # equipment wear, breakdown, ledgered repair
+python scripts/run_event_awareness_demo.py     # production/equipment events in agent prompt
+python scripts/run_industrial_chain_demo.py    # closed machinery + BF-BOF oxygen steel route
+python scripts/run_per_unit_equipment_demo.py  # per-unit wear, second furnace, repair #1 only
+python scripts/run_logistics_demo.py           # capacity, hand cart, in-transit custody, warehouses
+python scripts/run_llm_breakdown_wake.py       # real OpenCode Go breakdown -> wake -> action
+python scripts/run_llm_decision_quality.py     # real LLM strategic decision benchmark
+```
+
+The current seed has 53 real deposits (including the local atmosphere source
+`air` at Omo Kibish), so the baseline genesis count with 12 seed humans is
+53 + 12*3 = 89. Results are written to `data/experiments/production_demo.{json,md}`
+and `data/experiments/shovel_demo.{json,md}`. Latest shovel run (now with the
+atmosphere source; baseline 89): from scratch the plan has 99 nodes / 124 edges /
+29 processes and reports `feasible=True` with 67 operations (one executable
+ore-grade research assay + four executable transport tasks); the parallel
+schedule has 651 work blocks and peaks at 8 concurrent operations; processing
+due operations at their scheduled minutes verifies one 1.775 kg shovel with 38
+provenance-checked production transactions, research measurements (Fe 50% ±2 pp,
+moisture 5%, gangue 45%), four delivered logistics trips, a balanced ledger and
+no new `genesis` (89 -> 89). The scheduled span is ~634 days because the single
+porter's round trip to the Pilbara iron deposit is very long; the older synthetic
+"delivered materials" immediate run still verifies in 421,849 minutes (~293 days,
+270 of them passive drying). Earlier Stage 20-22 demo files recorded before the
+air deposit have historical `genesis 88 -> 88` values; re-running them now gives
+89 -> 89.
+
+### Personal goals (survive + increase realism)
+
+Every controller agent has exactly two mandatory personal goals, stored in
+`agent_personal_goals` and scored automatically from the real simulation:
+
+1. **Survive** (priority 1): alive ratio, average health, humans with secure food and
+   water, and humans with low hunger.
+2. **Increase realism** (priority 2): published programs, verified successful program
+   runs, signed cooperation agreements (loans, trades, program contracts) and verified
+   web research, plus a bonus for a declared strategic focus.
+
+The agent sees both goals with their percentages and components in its prompt and can
+steer them with `[[FOCUS: survival | ...]]` / `[[FOCUS: realism | ...]]`. Existing agents
+receive their goals from schema migration 2; new agents get them on creation.
+
+### Parameters, units and real-world sources
+
+Every non-trivial constant lives in `app/core/parameters.py` as a
+`Parameter(key, value, unit, source, description, group)` - no bare "magic numbers"
+inside the services. Values are anchored to real references, for example:
+
+- energy and water needs: 2250 kcal/day (FAO/WHO), 2.5 L/day (EFSA);
+- activity costs: MET values from the Compendium of Physical Activities;
+- food energy: kcal/kg from USDA FoodData Central;
+- sleep and work: 8 h each (AASM, ILO);
+- demography: 280-day gestation (ACOG), annual mortality/fertility rates converted
+  to per-day probabilities (UN WPP, Gompertz);
+- travel: 5 km/h walking for 6 h/day (Tobler's hiking function);
+- android energy: 2.3 kWh battery at 0.5 kW work / 1 kW charging;
+- production task times: field assay 4 h elapsed / 3 h labour, ore moisture 5%,
+  assay uncertainty ±2 percentage points (low-confidence estimates), automatic
+  recovery limit 2 attempts (simulation policy);
+- equipment reliability: per-unit condition index 0-100 with wear classes
+  `masonry_installation` 2.0, `mechanical_machinery` 1.5 and `hand_tool` 4.0
+  points per production use, breakdown threshold 20/100, repair restores 100 for
+  the repaired unit only; forge-hearth overhaul uses 8 kg clay + 5 kg cobble
+  (8 h elapsed / 3 h labour), bloomery overhaul 35 kg clay + 15 kg cobble
+  (24 h / 8 h), industrial machinery overhaul recipes (clay/cobble/bloom-iron or
+  steel-sheet spare parts with elapsed/labour times) are all explicitly
+  low-confidence simulation-scale estimates, not measured failure curves;
+- logistics: porter carrying capacity 25 kg, two-wheel hand-cart payload 100 kg,
+  cart construction 0.02 m3 timber (13 kg) + 1.5 kg bloom iron = 14.5 kg
+  (8 h elapsed / 4 h labour), all low-confidence estimates with explicit limits.
+
+The 0-100 fields are documented indices rather than arbitrary scales: `hunger` is the
+percentage of the daily kcal requirement that is unmet, `energy` is the percentage of
+the 2500 kcal work capacity available, and `health` is physiological function
+(0 = death, 100 = baseline). `GET /api/system/parameters` returns every parameter with
+its unit and source, grouped for the dashboard.
+
+## Clock scheduling and delegated production contracts
+
+`ProductionService.schedule_goal` converts a feasible plan into a timed schedule
+on an operation-level dependency DAG (processes, research assays and logistics
+trips):
+- independent branches run in parallel on different people; within each node
+  `seq` order holds, consumers wait for producers and for logistics delivery;
+  the scheduler picks the earliest-available qualified humans, so one 16-hour
+  build can use a crew while four transport trips run concurrently with four
+  porters; the result reports `peak_concurrent_operations`;
+- work is placed in the community window 06:00–14:00, at most 8 h per person
+  per day (ILO 8-hour day), with no overlapping blocks; `crew_limit=1` is used
+  for a single porter or investigator;
+- each operation's direct labour is split across qualified living humans (large
+  jobs use a crew); the allocation is persisted as `ProductionWorkBlock` rows;
+- passive elapsed time is preserved separately: drying an ash handle takes
+  270 days elapsed but only a 10-minute work block; the energy feasibility check
+  includes sleep/rest recovery over an operation's span instead of demanding
+  weeks of energy up front;
+- research assays measure physical values with explicit uncertainty (iron ore:
+  Fe 50%, moisture 5%, gangue 45%, ±2 percentage points) and write the result
+  to the node; a research key without a registered physical model stays
+  unresolved instead of receiving a fabricated value;
+- logistics trips move already-extracted community material in time: extraction
+  debits the real deposit through the ledger once, the porter's round-trip
+  duration is `2 × distance / (5 km/h × 6 h/day)`, delivery is verified against
+  community stock and consumers wait for it (no second extraction);
+- during `WorldService.advance_clock`, `RoutineService` splits simulation steps
+  at work-block boundaries and treats an assigned human as doing `crafting` for
+  exactly those minutes (energy/hunger are charged once, no routine foraging in
+  the block). When an operation's scheduled end minute is reached,
+  `ProductionService.process_due_operations` applies its ledger effects,
+  verifies the goal and emits `production_goal_verified` / `production_goal_failed`
+  events to wake the controller. `POST /api/world/advance` returns `production`
+  and `production_contracts` summaries, including `rescheduled_goals` and
+  `replanned_goals`.
+
+Automatic recovery in `process_due_operations` (bounded by
+`production.max_recovery_attempts = 2`):
+- if the scheduled actor died or lost the required competency, pending
+  operations/work blocks are reset and the same goal is rescheduled from the
+  current minute onto living qualified humans (`production_goal_rescheduled`
+  log + controller event); completed operations and inventories are kept;
+- if an input/deposit/equipment shortage makes an operation fail (e.g. stored
+  obsidian was consumed elsewhere), pending work is cancelled and the goal is
+  replanned as a new goal from current community stocks
+  (`production_goal_replanned`); the new plan adds the missing upstream chain
+  (e.g. `gather_obsidian`) and reuses existing stocks. Active delegated
+  production contracts are moved to the new `goal_id` via
+  `ContractService.replace_production_goal` and settle normally when the new
+  goal is verified.
+
+Delegation uses ledger-backed **production contracts** (`kind="production_task"`):
+- the client controller proposes a task for another controller with a full
+  `TaskSpec` and deadline; an optional payment is locked in the
+  `production_escrow` account;
+- when the supplier controller signs, the goal is planned for the supplier and,
+  if feasible now, automatically scheduled;
+- on verified completion the output is transferred from the supplier's humans
+  to the client human (`production_delivery`), escrow payment is released to
+  the supplier (`production_payment`), and both controllers receive completion
+  events; on failure or deadline expiry the remaining operations/work blocks
+  are cancelled and escrow is refunded (`production_escrow_refund`);
+- the agent marker `[[DELEGATE: ...]]` commissions a contract from a normal LLM
+  turn. Latest Stage 20 test run (`tests/test_stage20.py`, 5 tests): a delegated
+  stone axe was produced over 3 simulated days, delivered to the client and paid
+  with 2 kg fish from escrow with a balanced ledger and unchanged `genesis`.
+  Demo script: `python scripts/run_scheduled_delegation_demo.py` →
+  `data/experiments/scheduled_delegation_demo.{json,md}` (successful contract
+  plus a 0.6-minute deadline breach with escrow refund).
+
+Stage 21 (`tests/test_stage21.py`, 5 tests; total suite 81) adds parallel
+branches, executable research/logistics and automatic recovery:
+- from-scratch shovel: 67 operations including one research assay and four
+  logistics trips, parallel schedule peak 8 concurrent operations, full
+  completion verified with balanced ledger and unchanged `genesis`;
+- actor death before an operation completes → `production_goal_rescheduled`
+  onto living humans, goal verified, dead actor never assigned again;
+- obsidian deficit after scheduling → old goal `replanned`, new goal adds
+  `gather_obsidian`, verifies from current stocks;
+- delegated contract survives that replan, delivers one stone axe to the client
+  and releases 2 kg fish from escrow with balanced ledger and unchanged genesis.
+  Demo script: `python scripts/run_parallel_recovery_demo.py` →
+  `data/experiments/parallel_recovery_demo.{json,md}`.
+
+## Per-unit equipment condition, wear, breakdown and repair
+
+`EquipmentState` (`equipment_states`) tracks each physical unit individually:
+`unit_index` (1, 2, ...) with a unique index
+`(controller_agent_id, resource_type, unit_index)`, a `0-100` condition and an
+operational status. Production, use and repair work per unit:
+
+- 18 equipment types are tracked: `forge_hearth`, `bloomery_furnace`, the 15
+  built industrial machines (`industrial_coke_oven`, `industrial_lime_kiln`,
+  `blast_furnace`, `bof_converter`, `caster_rolling_mill`, `press_shear`,
+  `heat_treatment_furnace`, `industrial_oxygen_plant`, `industrial_crusher`,
+  `industrial_blower`, `industrial_forge_furnace`, `power_hammer`,
+  `rivet_hammer`, `wood_lathe`, `oil_press`) and the dedicated steel hand tool
+  `steel_saw`; natural cobble/knapping stones remain materials;
+- producing equipment via its real construction process registers a new unit at
+  condition 100 (`operational`); a `quantity=2` order produces two units (#1 and
+  #2) with independent use/failure/repair counters;
+- every production use applies the registered wear class to the healthiest
+  operational unit:
+  - `masonry_installation` 2.0 points/use (~40 uses new-to-20),
+  - `mechanical_machinery` 1.5 points/use (~53 uses),
+  - `hand_tool` 4.0 points/use (~20 uses);
+  each type has `production.<resource>_wear_points_per_use`; crossing
+  `production.equipment_critical_condition = 20` marks only that unit `broken`
+  and emits `equipment_broken` (EventLog + WorldEvent with `unit_index` and
+  `unit_key`); the operation that broke it fails without producing output;
+- `EquipmentService.load_conditions` aggregates units per type with
+  `status=operational|degraded|broken`, `needs_repair`, `repair_unit_index`,
+  `units_total/operational/broken` and the per-unit list; `GET
+  /api/world/equipment` exposes `unit_index` and `unit_key` on every row;
+- when no operational unit remains, the planner inserts `repair:<resource>`
+  targeting the lowest-index broken unit (`unit_index` in the TaskSpec result
+  requirements, physical constraints, outputs and `maintain_tool` operation).
+  The registered overhaul recipe consumes spare parts through ledger
+  `consumption` transactions (`maintenance=true`, `tool_ref`,
+  `equipment_unit_index`), restores only that unit to 100, increments its
+  `repair_count` and emits `equipment_repaired`; no replacement unit is minted;
+- if one of two units breaks during scheduled use, recovery replans the goal; if
+  the other unit is still operational, the new plan continues without a repair
+  task. If every unit is broken, the replanned goal repairs one unit first.
+  Active delegated contracts follow the new `goal_id`; recovery remains bounded
+  by `production.max_recovery_attempts = 2`.
+
+Stage 22 tests (`tests/test_stage22.py`, 4 tests) cover the original single-unit
+furnace flow (condition 100 -> 98 per smelt; repair recipe consumes 35 kg clay +
+15 kg cobble and leaves one unit at 98; breakdown at 21 -> 19 triggers replan,
+repair and verified goal; delegated `bloom_iron` contract survives the replan).
+
+Stage 25 tests (`tests/test_stage25.py`, 3 tests; total 94 before Stage 26) cover per-unit
+reliability:
+- building two bloomeries yields units #1/#2; breaking #1 via real wear and
+  smelting with #2 schedules no repair; breaking #2 triggers auto-repair of #1
+  only (spare parts via ledger, #1 back to 98, #2 stays broken, stock still 2);
+- all 18 tracked types validate wear classes and overhaul recipes (industrial
+  machines + `steel_saw`); direct service checks show per-unit wear on
+  `blast_furnace`/4-point `steel_saw` wear, `degraded` aggregate state, and
+  `complete_repair(unit_index=1)` leaving unit #2 untouched;
+- migration 4 rebuilds a legacy `equipment_states` table without `unit_index`,
+  preserves its row as unit #1 with condition/use/repair data intact, recreates
+  the unique index and is idempotent.
+- `tests/test_stage24.py` also asserts the six machines built and used by the
+  BF-BOF steel route each appear as unit #1 with `use_count >= 1` and condition
+  below 100 (98.0-98.5).
+- Demo script: `python scripts/run_per_unit_equipment_demo.py` →
+  `data/experiments/per_unit_equipment_demo.{json,md}` (2 furnaces, #1 breaks
+  21->19, smelt on #2 -> 98 without repair, #2 breaks 21->19, repair of #1 24 h
+  with 2 spare-part transactions, #1 98, #2 19 broken, stock 2, balanced ledger,
+  genesis 89 -> 89).
+
+## Event-driven agent awareness
+
+The agent prompt now contains a `PRODUCTION, EQUIPMENT AND PENDING EVENTS`
+section:
+
+- unprocessed `WorldEvent`s targeted at that controller (latest 12, at or
+  before the current world minute) are shown with readable payload details:
+  `equipment_broken`/`equipment_repaired` (resource, condition, reason),
+  `production_goal_replanned`/`rescheduled`/`verified`/`failed` (goal ids,
+  output, reason/error, scheduled end), and production-contract events;
+  when the pending queue is longer than 12, a `PENDING QUEUE SUMMARY` reports
+  the exact total, omitted count by event type and pending minute span so long
+  event queues are never silently truncated;
+- the last 5 processed events stay visible as recent history after
+  `WorldService.mark_events_processed`; events for other controllers never
+  appear in this prompt;
+- the controller's latest production goals are listed with status, resource,
+  quantity, scheduled end, replan target, error and blockers; the prompt also
+  lists the verified production outputs accepted by `[[PRODUCE]]`, so the model
+  cannot invent an unregistered product name;
+- tracked equipment per-unit condition/status/use/failure/repair counts are shown,
+  with a `[units: #1 broken 19.0, #2 operational 98.0]` breakdown whenever
+  multiple units exist or any unit is broken;
+- `_contracts_block` lists delegated `production_task` contracts with client,
+  supplier, output, deadline, `goal_id`, scheduled flag, replan count and
+  payment/escrow status;
+- the system instructions include an `EVENT-DRIVEN PRODUCTION AND EQUIPMENT`
+  rule telling the woken agent to treat pending events as authoritative, check
+  whether the simulator already replanned/rescheduled the goal, and take a
+  concrete action (`[[PRODUCE]]`, `[[DELEGATE]]`, message) without inventing
+  results.
+
+Stage 23 tests (`tests/test_stage23.py`, 3 tests; total 88):
+- prompt contains pending `equipment_broken` and `production_goal_replanned`
+  details, production goals and equipment state, excludes another controller's
+  event, and moves processed events into recent history;
+- `Scheduler._tick` wakes the agent from an unprocessed `equipment_broken`
+  event, passes the event into the prompt, executes its
+  `[[PRODUCE: Emergency stone axe | ...]]` marker into a real planned goal,
+  marks events processed and logs `event_agent_activated` (generation is a
+  deterministic test stub; the real OpenCode Go run is covered by the Stage 27
+  breakdown-wake demo and `tests/test_stage27.py`);
+- the contracts prompt block exposes delegated production task details.
+  Demo script: `python scripts/run_event_awareness_demo.py` →
+  `data/experiments/event_awareness_demo.{json,md}`.
+
+## Industrial machinery, oxygen and BF-BOF route
+
+`app/core/processes_heavy.py` adds 17 processes to the scientific registry
+(53 total) and closes the industrial machinery gap:
+
+- `extract_air`: draws atmospheric air from a real local source deposit
+  `air` in Omo Kibish (`world_seed.json`, dry-air composition from NASA/US
+  Standard Atmosphere; 53 deposits total);
+- `separate_air`: 10 kg air + 0.5 kg charcoal → 2.32 kg oxygen + 7.55 kg
+  nitrogen + 0.13 kg argon + 0.5 kg exhaust (mass in = out = 10.5 kg) with a
+  built `industrial_oxygen_plant` and the new `separate_air` atomic action.
+  Charcoal energy/exhaust is an explicit low-confidence simplification; all
+  coefficients are registered in `app/core/parameters.py` (`production.air_*`);
+- `forge_steel_saw`: forges a workshop steel saw from `steel_sheet` using an
+  `industrial_forge_furnace`, so the industrial route does not need a stone
+  axe;
+- 15 equipment construction chains (`build_industrial_coke_oven`,
+  `build_industrial_lime_kiln`, `build_blast_furnace`,
+  `build_bof_converter`, `build_caster_rolling_mill`, `build_press_shear`,
+  `build_heat_treatment_furnace`, `build_oxygen_plant`,
+  `build_industrial_crusher`, `build_industrial_blower`,
+  `build_industrial_forge_furnace`, `build_power_hammer`,
+  `build_rivet_hammer`, `build_wood_lathe`, `build_oil_press`) from clay,
+  cobble and bloom iron with exact mass balance and low-confidence
+  prototype-workshop parameters `production.<machine>_*`;
+- route preference in `_Planner`: a task requirement `route=industrial`
+  (`high_tech`/`modern`) prefers higher-tech reachable processes and equipment
+  options (e.g. `cut_form_blade_industrial`, `forge_steel_saw`, wood lathe, oil
+  press, press/shear, heat-treatment furnace, coke oven, blast furnace, BOF,
+  rolling mill, oxygen plant); `route=bootstrap` prefers low-tech options;
+  default registry order is unchanged. Unreachable cyclic alternatives fall
+  back to manual options (e.g. manual cobble crushing when bloom iron needed
+  for the crusher would create a cycle);
+- industrial operation skills use the existing `toolmaking` skill (0.4
+  threshold) instead of an undefined `assembly` skill.
+
+Stage 24 tests (`tests/test_stage24.py`, 3 tests; total 91 before Stage 25):
+- heavy processes validate with exact mass balance; default vs
+  `route=industrial` blade planning selects bootstrap forge vs industrial
+  press/furnace route;
+- from-scratch `coke`, `quicklime`, `oxygen`, `pig_iron`, `crude_steel`,
+  `steel_sheet` and a `route=industrial` shovel are all feasible and closed,
+  with machine build chains + `separate_air`; the industrial shovel has 124
+  nodes / 181 edges / 91 operations / 42 processes, includes all machine build
+  chains and excludes `forge_heat_treat_blade` and `assemble_stone_axe`;
+- scheduled execution of `steel_sheet` from delivered clay/cobble/iron/
+  limestone/coal/timber completes 36/36 operations verified, produces 1 kg
+  steel sheet, one unit each of the six industrial machines, oxygen-separation
+  N2/Ar/exhaust byproducts, 31 provenance-checked production transactions,
+  balanced ledger, zero unproven/negative accounts and unchanged `genesis`
+  (89 -> 89).
+  Demo script: `python scripts/run_industrial_chain_demo.py` →
+  `data/experiments/industrial_chain_demo.{json,md}` (now includes
+  `equipment_health` for the six built and used machines).
+
+## Stage 25: per-unit equipment reliability and industrial overhaul
+
+- `EquipmentState` gained `unit_index` and a unique per-unit index; migration 4
+  (`equipment_per_unit`) rebuilds legacy rows as unit #1.
+- `record_produced` creates one row per produced piece; `apply_use` wears the
+  healthiest operational unit; `complete_repair` restores a specific unit only.
+- `TRACKED_EQUIPMENT` now has 18 types: 2 clay/stone installations, 15 built
+  industrial machines and `steel_saw`; all have registered wear classes
+  (`masonry_installation` 2.0, `mechanical_machinery` 1.5, `hand_tool` 4.0
+  condition points/use) and low-confidence overhaul recipes with spare parts,
+  elapsed/labour hours and methods in `app/core/parameters.py` (397 parameters).
+- The planner targets `repair:<resource>` at a specific `unit_index`; if another
+  unit is still operational, production continues on it without repair.
+- `GET /api/world/equipment` exposes `unit_index`/`unit_key`; the agent prompt
+  shows per-unit breakdowns when relevant.
+- Demo: `python scripts/run_per_unit_equipment_demo.py` →
+  `data/experiments/per_unit_equipment_demo.{json,md}`.
+
+## Stage 26: carrying capacity, hand cart, in-transit custody and warehouses
+
+- New ledger-owned locations: warehouses (`warehouses`: controller + real region,
+  stock lives in `owner_type="warehouse"` accounts) and shipments
+  (`logistics_shipments`: one row per porter trip with resource, quantity, mass,
+  origin/destination region, destination warehouse, porter, vehicle, capacity,
+  trip number, departure/arrival minutes and status
+  `planned|in_transit|delivered|cancelled`).
+- `LogisticsService` (`app/services/logistics_service.py`) implements the
+  double-entry lifecycle:
+  - `dispatch` moves cargo out of available community stock (living humans and
+    controller warehouses) into a segregated `owner_type="in_transit"` ledger
+    account via `logistics_dispatch` transactions; the material is still in the
+    ledger but unavailable to production;
+  - `deliver` transfers the custody balance into the destination region's
+    warehouse account via `logistics_delivery`;
+  - cancellation/replan refunds any in-transit cargo via `logistics_refund`;
+  - `start_due_shipments` dispatches trips when their departure minute is reached
+    inside `process_due_operations`;
+  - `GET /api/world/logistics`, `/api/world/warehouses`, `/api/world/shipments`
+    expose capacities, stock, in-transit totals and shipment state.
+- Carrying capacity: `logistics.porter_carry_capacity_kg = 25` kg and
+  `logistics.hand_cart_capacity_kg = 100` kg. `_logistics_task_spec` computes
+  cargo mass from the registry flow `mass_kg` and splits it into sequential
+  trips (`trip_number`, `trips_total`, `load_mass_kg`, `capacity_kg`,
+  `vehicle_resource`); `_materialize_logistics_task` emits one
+  `transport_material` operation per trip.
+- Vehicle: `build_hand_cart` (`app/core/processes_logistics.py`, registry now 55
+  processes) builds a 14.5 kg wooden cart from 0.02 m3 timber (13 kg) + 1.5 kg
+  bloom iron (exact mass balance, `toolmaking` 0.4, 8 h elapsed / 4 h labour).
+  If a cart is in community stock and cargo exceeds 25 kg, the planner allocates
+  it to that logistics node and uses the 100 kg capacity; otherwise it uses
+  porters. Carts are real ledger products, never free fixtures.
+- Warehouse stock is included in `_stock_map`/`_accounts_for_resource` for
+  production and reporting; in-transit custody is deliberately excluded.
+
+Stage 26 tests (`tests/test_stage26.py`, 4 tests; total 98):
+- 1 kg coal journey from the Ethiopian Highlands (615.9 km): planned shipment,
+  mid-trip in-transit balance 1 kg with zero available stock and empty warehouse,
+  arrival credits the Omo Kibish warehouse, goal verifies, ledger balanced and
+  genesis unchanged;
+- 100 kg coal with porter capacity splits into four 25 kg trips with explicit trip
+  numbers/totals/capacity;
+- `build_hand_cart` validates and is actually built through its chain (12
+  operations include bloomery, charcoal, bloom iron and cart assembly); the same
+  100 kg deposit cargo then fits one 100 kg hand-cart trip;
+- cancelling a goal mid-trip refunds the in-transit cargo to available stock via
+  `logistics_refund`, leaves the warehouse untouched and keeps ledger balanced.
+- Demo: `python scripts/run_logistics_demo.py` →
+  `data/experiments/logistics_demo.{json,md}` (404 registered parameters, genesis
+  89 -> 89).
+
+## Stage 27: controller event journal, queue summaries and real LLM wake action
+
+- New `EventJournalService` (`app/services/event_journal_service.py`):
+  - `controller_summary` / `global_summary` report pending and processed counts,
+    pending counts by event type, earliest/latest pending minute and how many
+    controllers have pending events;
+  - `journal` returns newest-first per-controller or world events with filters
+    `status=all|pending|processed`, `event_type`, pagination, readable summary
+    strings and summary counters; other controllers' events can never leak into
+    a controller-scoped journal;
+  - `acknowledge` marks only the requesting controller's pending events
+    (`event_ids` and/or `up_to_minute` optional), reports ignored/missing ids
+    and writes a `controller_events_acknowledged` log entry; events are never
+    deleted.
+- API: `GET /api/world/events` and `POST /api/world/events/ack`.
+- UI: the World panel shows a controller event journal with controller and
+  status selectors, pending/processed counters, pending-by-type breakdown,
+  latest events and an "Ack pending" button.
+- Long pending queues in the agent prompt: the block still expands the latest
+  12 events, but now reports the real total and adds a `PENDING QUEUE SUMMARY`
+  with omitted counts by event type and the pending minute span. The prompt also
+  lists the verified production outputs accepted by `[[PRODUCE]]` and the
+  system instruction requires `output=` to come from that list.
+- `[[PRODUCE]]` / `[[DELEGATE]]` parsing accepts both the canonical
+  `[[PRODUCE: title | ...]]` form and the bracket-then-text variant
+  `[[PRODUCE]] title | ...` emitted by real models; malformed specs remain
+  rejected by the same parsers.
+- Real LLM scenario: `scripts/run_llm_breakdown_wake.py` builds a bloomery,
+  breaks it on a scheduled smelt, lets automatic replanning create pending
+  events, then runs the live `Scheduler._tick` wake with OpenCode Go
+  (`subq-savant-1.4-free`). The saved report
+  `data/experiments/llm_breakdown_wake_demo.{json,md}` records the journal before
+  wake (3 pending: `equipment_broken`, `production_goal_replanned`,
+  `production_goal_verified`), the raw model output, executed `[[PRODUCE]]` /
+  `[[FOCUS]]` / program actions, a feasible planned production goal and the
+  ledger audit (`balanced=True`, `unproven=0`, `negative=0`, `genesis 89 -> 89`,
+  pending events 0 after wake). The demo is stochastic; the report keeps the
+  exact prompt and outcome rather than asserting a fixed reply.
+- Benchmark `scripts/run_llm_decision_quality.py` now counts and validates
+  `PRODUCE` and `DELEGATE` markers (using the agent's static spec parsers) in
+  addition to orders, news, focus, plans, contracts and programs; the task
+  prompt explicitly mentions production/delegation markers.
+
+Stage 27 tests (`tests/test_stage27.py`, 3 tests; total 101):
+- event journal summary/filter/pagination, world journal, selective and
+  time-bounded acknowledgement, ignored foreign event ids, acknowledgement log,
+  and invalid input/unknown controller rejection;
+- long pending queue prompt summarizes 13 omitted events by type and minute
+  range while expanding only the latest 12, isolates the other controller and
+  keeps the short-queue prompt unchanged;
+- `PRODUCE`/`DELEGATE` parser validation, rejection of malformed specs,
+  canonical and bracket-then-text variants, and `CooperationService` extraction.
 
 ## Agent Topics
 
@@ -84,11 +794,72 @@ Jazz, Astrophysics, Football, Game Design, History, Biology, Mathematics, Astron
 5. All interactions are recorded
 6. Observe emergent behavior!
 
+## LLM providers and decision quality
+
+The default provider is `opencode`: the OpenCode Go OpenAI-compatible API at
+`https://opencode.ai/zen/go/v1` with the model `subq-savant-1.4-free`, authenticated
+with `OPENCODE_GO_API_KEY`. The `jcode` CLI provider and a local GGUF model remain
+available as alternatives/fallbacks; `GET /api/llm/status` shows the active one.
+
+Measure one real strategic decision per pool size (2, 10, 100 humans/controller):
+
+```bash
+python scripts/run_llm_decision_quality.py --pools 2,10,100 --max-tokens 6000
+```
+
+The report (`data/experiments/llm_decision_quality.{json,md}`) records prompt size,
+latency, emitted action markers (plans, schedules, focus, orders, news, loans,
+trades, contracts, `PRODUCE`, `DELEGATE`, programs) and validates structured
+specs (`ORDER`, `NEWS`, `FOCUS`, `PRODUCE`, `DELEGATE`) with the agent's own
+parsers.
+
+Real event-driven wake benchmark (`scripts/run_llm_breakdown_wake.py`,
+report `data/experiments/llm_breakdown_wake_demo.{json,md}`): after a real
+scheduled smelt breaks the bloomery, the pending events wake the controller
+through the live scheduler; the OpenCode Go model sees the breakdown event and
+the verified production outputs, emits a `[[PRODUCE]]` repair/replacement goal
+along with focus/program actions, and the goal is validated by the planner with
+balanced ledger and unchanged genesis. Runs are stochastic, so the report keeps
+the exact prompt, raw model output, executed actions and journal counts.
+
+### Cooperation and market benchmark
+
+`CooperationService` extracts an LLM reply's action markers (orders, news, loans,
+trades, contracts, signatures, plans, travel) and executes them through the same
+handlers as a live agent turn. The benchmark runs two real LLM turns in an isolated
+world with two controllers: Controller One negotiates, trades and posts news;
+Controller Two reviews the proposals and may sign them.
+
+```bash
+python scripts/run_llm_cooperation.py --pool 10 --max-tokens 6000
+```
+
+Report: `data/experiments/llm_cooperation.{json,md}`. Latest SubQ Savant run:
+Controller One published a scarcity news item, sold 2 water above the base quote
+and proposed a trade; Controller Two placed a crossing buy that filled and signed
+the trade (`trade:completed`). The water price moved **0.3571 → 0.4 (+0.0429)**,
+with one market trade (volume 2.0) and a balanced ledger (20 humans alive). All
+news here is generated inside the world by the agents themselves.
+
 ## Configuration
 
 Edit `.env` file or `app/core/config.py`:
 
-- `MODEL_PATH` - Path to GGUF model
+- `LLM_PROVIDER` - `opencode` (OpenCode Go HTTP API, default), `jcode` (OpenCode Go CLI) or `local` (llama-cpp GGUF fallback)
+- `OPENCODE_GO_API_KEY` - API key for OpenCode Go (required by the `opencode` provider)
+- `OPENCODE_BASE_URL` - API base URL (default `https://opencode.ai/zen/go/v1`)
+- `OPENCODE_MODEL` - Model id (default `subq-savant-1.4-free`)
+- `OPENCODE_TIMEOUT` / `OPENCODE_MAX_TOKENS` - HTTP timeout and generation budget (reasoning models need room to think before answering)
+- `OPENCODE_REASONING_EFFORT` - `low` (default), `medium`, `high` or empty; `low` keeps reasoning short enough to answer reliably
+- `MODEL_PATH` - Path to a local GGUF model (fallback)
+- `JCODE_COMMAND` - Command to launch `jcode` (default `jcode`)
+- `JCODE_RUN_ARGS` - Argument pattern, default `run --model {model}` with `{model}` substituted
+- `JCODE_MODEL` - Model name, default `Iceman Contributor Free`
+- `JCODE_PROMPT_MODE` - `stdin` (default) or `arg`
+- `JCODE_TIMEOUT` - Seconds before an external generation is abandoned (default 180)
+- `SEED_POOL_SIZE` - Fresh-world humans per controller (0 = curated 12-person roster; 2–100 for experiments)
+- `HUMANS_PER_CONTROLLER_MAX` - Hard limit for spawning/growing a controller pool (default 100)
+- `LOAN_GRACE_HOURS` - Grace period after a loan due date before default enforcement (default 24)
 - `TICK_INTERVAL` - Seconds between agent turns
 - `MESSAGES_PER_TICK` - Agents activated per tick
 - `N_CTX` - LLM context window

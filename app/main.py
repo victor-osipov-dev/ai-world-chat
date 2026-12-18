@@ -8,6 +8,7 @@ from app.models.models import EventLog
 from app.services.llm_service import llm_service
 from app.services.scheduler import Scheduler
 from app.services.agent_service import AgentService
+from app.services.world_service import WorldService
 from app.api.routes import router
 from pathlib import Path
 
@@ -21,9 +22,16 @@ async def _seed_goals() -> None:
         await session.commit()
 
 
+async def _seed_world() -> None:
+    async with async_session() as session:
+        svc = WorldService(session)
+        await svc.seed_world()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    await _seed_world()
     await _seed_goals()
     llm_service.start_load()
     async with async_session() as session:
