@@ -275,12 +275,67 @@ async def _drop_androids(conn: AsyncConnection) -> None:
         await conn.execute(text("DROP TABLE androids"))
 
 
+async def _logistics_multileg_columns(conn: AsyncConnection) -> None:
+    """Add route/leg columns to shipments for staged multi-leg delivery."""
+    for column, ddl in (
+        ("leg_index", "INTEGER NOT NULL DEFAULT 1"),
+        ("legs_total", "INTEGER NOT NULL DEFAULT 1"),
+        ("route_id", "VARCHAR(200)"),
+    ):
+        await add_column_if_missing(conn, "logistics_shipments", column, ddl)
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_logistics_shipments_route_id "
+        "ON logistics_shipments (route_id)"
+    ))
+
+
+async def _human_culture_profession_columns(conn: AsyncConnection) -> None:
+    """Add emergent profession and practice-tracking columns to humans."""
+    await add_column_if_missing(
+        conn, "humans", "profession", "VARCHAR(60) NOT NULL DEFAULT ''"
+    )
+    await add_column_if_missing(conn, "humans", "practice", "JSON DEFAULT '{}'")
+
+
+async def _logistics_economics_columns(conn: AsyncConnection) -> None:
+    """Add ownership/fee terms to warehouses (Stage 35)."""
+    await add_column_if_missing(
+        conn, "warehouses", "owner_type",
+        "VARCHAR(20) NOT NULL DEFAULT 'controller'",
+    )
+    await add_column_if_missing(
+        conn, "warehouses", "owner_human_id", "INTEGER"
+    )
+    await add_column_if_missing(
+        conn, "warehouses", "fee_resource",
+        "VARCHAR(40) NOT NULL DEFAULT 'food'",
+    )
+    await add_column_if_missing(
+        conn, "warehouses", "storage_fee_per_kg_day", "FLOAT"
+    )
+    await add_column_if_missing(
+        conn, "warehouses", "handling_fee_per_kg", "FLOAT"
+    )
+    await add_column_if_missing(
+        conn, "warehouses", "extra_data", "JSON DEFAULT '{}'"
+    )
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_warehouses_owner_human_id "
+        "ON warehouses (owner_human_id)"
+    ))
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "performance_indexes", _performance_indexes),
     Migration(2, "seed_personal_goals", _seed_personal_goals),
     Migration(3, "family_kinship_columns", _family_kinship_columns),
     Migration(4, "equipment_per_unit", _equipment_per_unit),
     Migration(5, "drop_androids", _drop_androids),
+    Migration(6, "logistics_multileg_columns", _logistics_multileg_columns),
+    Migration(7, "human_culture_profession_columns",
+              _human_culture_profession_columns),
+    Migration(8, "logistics_economics_columns",
+              _logistics_economics_columns),
 )
 
 

@@ -214,20 +214,30 @@ def test_prompt_summarizes_long_pending_queue_without_losing_events(tmp_path):
             block = await AgentService(s)._production_events_block(
                 agent, minute + 25
             )
-            assert "PENDING EVENTS FOR YOU (25 unprocessed; showing the latest 12;" in block
-            assert "13 older event(s) summarized below" in block
-            assert "PENDING QUEUE SUMMARY: 25 pending total; showing the latest 12;" in block
-            assert "omitted 13 older event(s) by type:" in block
-            assert "equipment_broken=7" in block
-            assert "production_goal_replanned=6" in block
-            assert f"pending event minutes {minute + 1}-{minute + 25}" in block
-            # Only the latest 12 events are expanded; the 13 older ones are
-            # summarized instead of silently dropped or dumped in full.
-            event_lines = [line for line in block.splitlines()
-                           if line.startswith("- [minute ")]
-            assert len(event_lines) == 12
-            assert "QUEUE-EVENT-25" in block and "QUEUE-EVENT-14" in block
-            assert "QUEUE-EVENT-13" not in block and "QUEUE-EVENT-1:" not in block
+            assert (
+                "PENDING EVENTS FOR YOU (25 unprocessed in 19 unique group(s); "
+                "showing top 12 by priority/recency, highest first"
+            ) in block
+            assert (
+                "PENDING QUEUE SUMMARY: 25 pending event(s) in 19 unique group(s); "
+                "showing top 12; omitted 7 group(s)/7 event(s) by type: "
+                "production_goal_replanned=6, production_goal_rescheduled=1; "
+                "duplicates collapsed: 6; priority groups: critical:19g/25e; "
+                "entity groups: equipment=1, goal=18; pending event minutes "
+                f"{minute + 1}-{minute + 25}."
+            ) in block
+            # Seven equipment_broken events collapsed into one priority-100
+            # group; top 12 groups = 1 collapsed equipment group + 11 newest
+            # priority-90 rescheduled goals; 7 older groups are summarized.
+            prompt_lines = [line for line in block.splitlines()
+                            if line.startswith("- [P")]
+            assert len(prompt_lines) == 12
+            assert "[P100 critical]" in block and "[P90 critical]" in block
+            assert "QUEUE-EVENT-13" in block
+            assert "[x7 occurrences; minutes " in block
+            assert "QUEUE-EVENT-25" in block and "QUEUE-EVENT-15" in block
+            assert "QUEUE-EVENT-14" not in block
+            assert "QUEUE-EVENT-12" not in block
             assert "SECRET-OTHER-QUEUE" not in block
             # Journal and prompt agree on the same 25 pending events.
             summary = await EventJournalService(s).controller_summary(1)

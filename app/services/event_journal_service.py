@@ -28,6 +28,99 @@ _EVENT_SUMMARY_KEYS = (
     "message", "human_name", "human_id",
 )
 
+# Queue priority policy (higher = more urgent). Explicitly a simulation
+# triage policy, not a physical constant; payload["priority"] can override it.
+EVENT_PRIORITY_MAP: dict[str, int] = {
+    "equipment_broken": 100,
+    "production_goal_failed": 100,
+    "loan_defaulted": 100,
+    "production_contract_breached": 100,
+    "production_goal_replanned": 90,
+    "production_goal_rescheduled": 90,
+    "loan_overdue": 90,
+    "equipment_repaired": 80,
+    "production_goal_verified": 80,
+    "human_wake": 80,
+    "loan_due": 75,
+    "production_contract_completed": 65,
+    "logistics_staged_cargo_refunded": 65,
+    "logistics_shipment_delivered": 60,
+    "production_logistics_delivered": 60,
+    "logistics_shipment_dispatched": 30,
+    "production_goal_scheduled": 30,
+    "production_goal_planned": 30,
+    "controller_events_acknowledged": 10,
+}
+
+
+def event_priority(event: WorldEvent) -> int:
+    payload = event.payload or {}
+    override = payload.get("priority")
+    if isinstance(override, (int, float)) and not isinstance(override, bool):
+        return int(max(0, min(100, round(override))))
+    return int(EVENT_PRIORITY_MAP.get(str(event.event_type), 50))
+
+
+def priority_label(score: int) -> str:
+    if score >= 90:
+        return "critical"
+    if score >= 70:
+        return "high"
+    if score >= 40:
+        return "normal"
+    return "low"
+
+
+def event_entity(event: WorldEvent) -> tuple[str, str] | None:
+    """Entity a queue event is about: equipment unit, goal, agreement, etc."""
+    payload = event.payload or {}
+    event_type = str(event.event_type or "")
+    # Production goal events are about the goal even when their payload also
+    # mentions the equipment/resource involved in the failure.
+    if event_type.startswith("production_goal_"):
+        for key in ("new_goal_id", "goal_id"):
+            if payload.get(key) is not None:
+                return ("goal", str(payload[key]))
+    agreement_id = payload.get("agreement_id")
+    if agreement_id is not None and (
+        event_type.startswith("production_contract_")
+        or event_type.startswith("loan_")
+        or event_type.startswith("agreement_")
+        or event_type.startswith("contract_")
+    ):
+        return ("agreement", str(agreement_id))
+    resource_type = payload.get("resource_type")
+    if resource_type:
+        unit = payload.get("unit_index")
+        return ("equipment", f"{resource_type}#{unit}" if unit is not None
+                else str(resource_type))
+    for key in ("new_goal_id", "goal_id"):
+        if payload.get(key) is not None:
+            return ("goal", str(payload[key]))
+    if agreement_id is not None:
+        return ("agreement", str(agreement_id))
+    if payload.get("shipment_id") is not None:
+        return ("shipment", str(payload["shipment_id"]))
+    if payload.get("human_id") is not None:
+        return ("human", str(payload["human_id"]))
+    if payload.get("human_name"):
+        return ("human", str(payload["human_name"]))
+    if payload.get("resource"):
+        return ("resource", str(payload["resource"]))
+    return None
+
+
+def event_dedup_key(event: WorldEvent) -> str | None:
+    payload = event.payload or {}
+    explicit = payload.get("dedup_key")
+    if explicit:
+        return str(explicit)
+    entity = event_entity(event)
+    if entity is None:
+        return None
+    kind, eid = entity
+    return f"{event.event_type}:{kind}:{eid}"
+
 
 def format_world_event(event: WorldEvent) -> str:
     """Human-readable one-line summary shared by prompts and the journal API."""
@@ -77,6 +170,19 @@ class EventJournalService:
         )).all())
         return {str(event_type): int(count) for event_type, count in rows}
 
+    async def _priority_counts(self, *conditions) -> dict[str, int]:
+        rows = list((await self.session.execute(
+            select(WorldEvent.event_type, WorldEvent.payload)
+            .where(*conditions)
+        )).all())
+        counts: dict[str, int] = {}
+        for event_type, payload in rows:
+            fake = WorldEvent(event_type=event_type, payload=payload or {})
+            label = priority_label(event_priority(fake))
+            counts[label] = counts.get(label, 0) + 1
+        order = ("critical", "high", "normal", "low")
+        return {label: counts[label] for label in order if label in counts}
+
     async def controller_summary(self, controller_agent_id: int) -> dict:
         controller_id = int(controller_agent_id)
         pending_conditions = (
@@ -98,12 +204,14 @@ class EventJournalService:
             .where(*pending_conditions)
         )).one()
         pending_by_type = await self._type_counts(*pending_conditions)
+        pending_by_priority = await self._priority_counts(*pending_conditions)
         return {
             "controller_agent_id": controller_id,
             "pending_count": pending_count,
             "processed_count": processed_count,
             "total_count": pending_count + processed_count,
             "pending_by_type": pending_by_type,
+            "pending_by_priority": pending_by_priority,
             "earliest_pending_minute": int(bounds[0]) if bounds[0] is not None else None,
             "latest_pending_minute": int(bounds[1]) if bounds[1] is not None else None,
         }
@@ -122,6 +230,7 @@ class EventJournalService:
             .where(*pending_conditions)
         )).one()
         pending_by_type = await self._type_counts(*pending_conditions)
+        pending_by_priority = await self._priority_counts(*pending_conditions)
         controller_rows = list((await self.session.execute(
             select(WorldEvent.target_agent_id, func.count(WorldEvent.id))
             .where(*pending_conditions)
@@ -146,14 +255,17 @@ class EventJournalService:
             "processed_count": processed_count,
             "total_count": pending_count + processed_count,
             "pending_by_type": pending_by_type,
+            "pending_by_priority": pending_by_priority,
             "earliest_pending_minute": int(bounds[0]) if bounds[0] is not None else None,
             "latest_pending_minute": int(bounds[1]) if bounds[1] is not None else None,
             "controllers_with_pending": len(controller_rows),
             "pending_by_controller": by_controller,
         }
 
-    @staticmethod
-    def _event_dict(event: WorldEvent, controller_name: str | None = None) -> dict:
+    @classmethod
+    def _event_dict(cls, event: WorldEvent,
+                    controller_name: str | None = None) -> dict:
+        score = event_priority(event)
         return {
             "id": event.id,
             "event_type": event.event_type,
@@ -164,8 +276,130 @@ class EventJournalService:
             "human_id": event.human_id,
             "processed": bool(event.processed),
             "wake_controller": bool(event.wake_controller),
+            "priority": score,
+            "priority_label": priority_label(score),
+            "dedup_key": event_dedup_key(event),
             "payload": event.payload or {},
             "summary": format_world_event(event),
+        }
+
+    @classmethod
+    def group_events(cls, events: list[WorldEvent]) -> list[dict]:
+        """Collapse pending events by (controller, type, dedup entity).
+
+        Duplicate occurrences remain in the ledger/event table; the queue view
+        keeps the newest representative, its occurrence count and minute span.
+        """
+        grouped: dict[tuple, list[WorldEvent]] = {}
+        for event in events:
+            key = event_dedup_key(event)
+            scope = event.target_agent_id
+            if key is not None:
+                group_key = ("dedup", scope, event.event_type, key)
+            else:
+                group_key = ("event", scope, event.event_type, int(event.id))
+            grouped.setdefault(group_key, []).append(event)
+        groups: list[dict] = []
+        for rows in grouped.values():
+            rows = sorted(
+                rows,
+                key=lambda e: (int(e.sim_minute or 0), int(e.id or 0)),
+            )
+            latest = rows[-1]
+            first_minute = int(rows[0].sim_minute or 0)
+            last_minute = int(latest.sim_minute or 0)
+            score = event_priority(latest)
+            key = event_dedup_key(latest)
+            entity = event_entity(latest)
+            count = len(rows)
+            line = format_world_event(latest)
+            if count > 1:
+                line += (
+                    f" [x{count} occurrences; minutes {first_minute}-"
+                    f"{last_minute}]"
+                )
+            groups.append({
+                "key": key or f"event:{latest.id}",
+                "event_type": latest.event_type,
+                "entity_kind": entity[0] if entity else None,
+                "entity_id": entity[1] if entity else None,
+                "priority": score,
+                "priority_label": priority_label(score),
+                "controller_agent_id": latest.target_agent_id,
+                "occurrence_count": count,
+                "event_ids": [int(e.id) for e in rows],
+                "first_minute": first_minute,
+                "last_minute": last_minute,
+                "latest_event_id": int(latest.id),
+                "payload": latest.payload or {},
+                "summary": format_world_event(latest),
+                "line": f"[P{score} {priority_label(score)}] {line}"[:520],
+            })
+        groups.sort(
+            key=lambda g: (-int(g["priority"]), -int(g["last_minute"]),
+                           -int(g["latest_event_id"]))
+        )
+        return groups
+
+    async def pending_queue(self, controller_agent_id: int | None = None,
+                            minute: int | None = None,
+                            limit: int = 12) -> dict:
+        conditions = [WorldEvent.processed == False]  # noqa: E712
+        if controller_agent_id is not None:
+            await self._require_agent(controller_agent_id)
+            conditions.append(
+                WorldEvent.target_agent_id == int(controller_agent_id)
+            )
+        if minute is not None:
+            conditions.append(WorldEvent.sim_minute <= int(minute))
+        rows = list((await self.session.execute(
+            select(WorldEvent).where(*conditions).order_by(WorldEvent.id)
+        )).scalars().all())
+        limit = max(1, min(int(limit), 100))
+        groups = self.group_events(rows)
+        top = groups[:limit]
+        omitted = groups[limit:]
+        omitted_by_type: dict[str, int] = {}
+        for group in omitted:
+            etype = str(group["event_type"])
+            omitted_by_type[etype] = (
+                omitted_by_type.get(etype, 0) + int(group["occurrence_count"])
+            )
+        priorities: dict[str, dict[str, int]] = {}
+        for group in groups:
+            label = str(group["priority_label"])
+            bucket = priorities.setdefault(label, {"groups": 0, "events": 0})
+            bucket["groups"] += 1
+            bucket["events"] += int(group["occurrence_count"])
+        entity_counts: dict[str, int] = {}
+        for group in groups:
+            kind = str(group.get("entity_kind") or "other")
+            entity_counts[kind] = entity_counts.get(kind, 0) + 1
+        earliest = min((int(e.sim_minute or 0) for e in rows), default=None)
+        latest = max((int(e.sim_minute or 0) for e in rows), default=None)
+        return {
+            "controller_agent_id": controller_agent_id,
+            "minute": int(minute) if minute is not None else None,
+            "limit": limit,
+            "groups": top,
+            "summary": {
+                "pending_total": len(rows),
+                "group_count": len(groups),
+                "duplicates_collapsed": len(rows) - len(groups),
+                "shown_groups": len(top),
+                "omitted_groups": len(omitted),
+                "omitted_events": sum(
+                    int(g["occurrence_count"]) for g in omitted
+                ),
+                "omitted_by_type": dict(sorted(
+                    omitted_by_type.items(),
+                    key=lambda kv: (-kv[1], kv[0]),
+                )),
+                "priority_groups": priorities,
+                "by_entity_kind": dict(sorted(entity_counts.items())),
+                "earliest_minute": earliest,
+                "latest_minute": latest,
+            },
         }
 
     async def journal(self, controller_agent_id: int | None = None,

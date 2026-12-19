@@ -109,10 +109,22 @@ python run.py
 - `POST /api/world/markets/orders/{id}/cancel` - Cancel an open order and release its escrow (body: `{"agent_id": 1}`)
 - `GET /api/world/news` / `POST /api/world/news` - List or publish news (body: `{"headline": "...", "resource_type": "food", "sentiment": -1, "magnitude": -0.3, "expires_days": 7}`)
 - `GET /api/world/equipment` - Per-unit equipment condition (0-100), `unit_index`/`unit_key`, status, wear/use counts, breakdowns, repairs and service timestamps (optional `?controller_agent_id=`)
-- `GET /api/world/events` - Controller event journal with `pending`/`processed`/`all` filter, event type, pagination, pending/processed totals, pending counts by event type and time span (omit `controller_agent_id` for all controllers)
+- `GET /api/world/thermodynamics` - Explicit gas-species inventory, BOF carbon/off-gas/mass balance, calcination heat demand and air-separation gas accounting
+- `GET /api/world/events` - Controller event journal with `pending`/`processed`/`all` filter, event type, pagination, pending/processed totals, pending counts by event type/priority and time span (omit `controller_agent_id` for all controllers); events expose `priority`/`priority_label`/`dedup_key`
+- `GET /api/world/events/queue` - Priority/deduplicated pending queue grouped by entity (controller, event type, dedup key) with occurrence counts, minute spans, omitted-group summary and priority/entity breakdowns
+- `GET /api/world/events/stream` - Server-Sent Events stream pushing the grouped pending queue (`text/event-stream`) to the UI journal
 - `POST /api/world/events/ack` - Acknowledge pending controller events (body: `{"controller_agent_id": 1, "event_ids": [1, 2]}` or `{"up_to_minute": 1200}`; omitted filters acknowledge all pending for that controller)
 - `GET /api/world/logistics` - Carrying capacities, regional warehouses, logistics shipments, in-transit custody balances (optional `?controller_agent_id=&status=&limit=`)
-- `GET /api/world/warehouses` / `GET /api/world/shipments` - Warehouse stock by region or shipment trips with porter, vehicle, departure/arrival and custody state
+- `GET /api/world/warehouses` / `GET /api/world/shipments` - Warehouse stock by region or shipment trips/legs with porter, vehicle, `leg_index`/`legs_total`/`route_id`/`route_regions`, departure/arrival and custody state
+- `GET /api/world/culture` / `GET /api/world/culture/humans/{human_id}` - Emergent professions, practice hours, cultural trait distribution and per-human trait provenance (who learned what from whom and when)
+- `GET /api/world/information` - In-world observations, rumor testimony (origin/provenance chain, decayed confidence), research syntheses and per-kind metrics (filters: `controller_agent_id`, `kind`, `region_id`, `topic`, `library_id`, `limit`)
+- `POST /api/world/information/observe` / `POST /api/world/information/rumor` / `POST /api/world/information/research` - Record an observation of real regional state, relay hearsay testimony (requires co-location or a carrier in another region), or aggregate accessible records into a research synthesis without inventing measurements
+- `GET/POST /api/world/libraries` / `GET /api/world/libraries/{id}/records` / `POST /api/world/libraries/{id}/archive` - Ledger-material-backed community libraries: catalog archived records and archive one or all local observations/rumors/research
+- `GET /api/world/personal-goals/weights` - Registered personal-goal weight vectors with normalization, endpoint and monotone evidence-saturation calibration checks
+- `GET /api/world/equipment/reliability` - Reference-vs-observed equipment reliability calibration (uses, failures, repairs, normalized wear and calibration ratio per tracked type)
+- `GET /api/world/terrain` - Terrain classes and registered rolling-resistance multipliers for all real regions
+- `POST /api/world/warehouses/terms` - Configure regional warehouse ownership/stewardship (`controller` or `human`) and storage/handling fee terms
+- `GET /api/world/logistics/economics` - Ledger totals for porter/teamster wages, warehouse handling/storage fees and pack-animal feed
 - `GET /api/world/production/processes` - Scientific process registry with validation and mass balances
 - `GET /api/world/production/processes/{id}` - One process definition with inputs/outputs, limits, sources and mass balance
 - `GET /api/world/production/actions?kind=&detail=coarse|fine` - Atomic operation vocabulary and hybrid-depth expansion
@@ -145,7 +157,8 @@ indexes for hot simulation queries). The migrator ships helpers for harder SQLit
 (recreate a table with a new schema while copying mapped rows, optionally filtered). Migration 4
 (`equipment_per_unit`) rebuilds `equipment_states` into per-unit rows, preserving legacy records as
 unit #1; migration 5 (`drop_androids`) removes the retired `androids` table from existing databases
-while leaving ledger history intact. Each version
+while leaving ledger history intact; migration 6 (`logistics_multileg_columns`) adds shipment
+`leg_index`/`legs_total`/`route_id` columns and their index to existing databases. Each version
 of a program is an immutable snapshot; the dashboard's **Versions** button lists snapshots,
 shows the unified diff of each change and lets the selected agent sign a version. A signature
 binds the agent to that exact snapshot digest and can be re-verified later
@@ -306,6 +319,7 @@ python scripts/run_per_unit_equipment_demo.py  # per-unit wear, second furnace, 
 python scripts/run_logistics_demo.py           # capacity, hand cart, in-transit custody, warehouses
 python scripts/run_llm_breakdown_wake.py       # real OpenCode Go breakdown -> wake -> action
 python scripts/run_llm_decision_quality.py     # real LLM strategic decision benchmark
+python scripts/run_staged_logistics_demo.py    # Stage 29 staged multi-leg logistics
 ```
 
 The current seed has 53 real deposits (including the local atmosphere source
@@ -689,6 +703,8 @@ Stage 24 tests (`tests/test_stage24.py`, 3 tests; total 91 before Stage 25):
   porters. Carts are real ledger products, never free fixtures.
 - Warehouse stock is included in `_stock_map`/`_accounts_for_resource` for
   production and reporting; in-transit custody is deliberately excluded.
+- Stage 29 extends the same logistics nodes with staged multi-leg routes and
+  intermediate warehouse custody (see below).
 
 Stage 26 tests (`tests/test_stage26.py`, 4 tests; total 98):
 - 1 kg coal journey from the Ethiopian Highlands (615.9 km): planned shipment,
@@ -809,6 +825,266 @@ Stage 28 tests (`tests/test_stage28.py`, 4 tests; total 101):
 - three-unit `stone_axe` group repair: degraded while one unit remains usable,
   all broken -> one batched `complete_repair(unit_indices=[1,2,3])` restores all
   units with per-unit repair events and group metadata.
+
+## Stage 29: staged multi-leg logistics through intermediate warehouses
+
+- **Route planning** (`_Planner._logistics_route_regions` / `_logistics_legs`):
+  - default remains a direct single-leg trip (old behavior unchanged);
+  - `via=<region code[,code...]>` (aliases `waypoints`/`staging_via`) forces
+    explicit intermediate real region(s), e.g. `via=afar` for Ethiopian
+    Highlands coal -> Afar -> Omo Kibish; unknown regions fail planning;
+  - `staging=true` / `multi_leg=true` routes through existing controller
+    regional warehouses (at least one intermediate stop) using a real
+    coordinate shortest path over region coordinates, optionally constrained by
+    `max_leg_km`; if no feasible staging path exists it falls back to direct;
+  - each leg's distance/time is computed from real great-circle region
+    coordinates (5 km/h x 6 h/day round-trip walking), and cargo is split into
+    capacity-sized trips that traverse every leg sequentially (e.g. 30 kg coal
+    via Afar: 2 trips x 2 legs = 4 `transport_material` operations).
+- **Shipment schema and custody**: `logistics_shipments` gains `leg_index`,
+  `legs_total`, `route_id` (migration 6 `logistics_multileg_columns` adds them
+  idempotently to existing DBs). TaskSpecs carry `leg_count`,
+  `route_regions`, `waypoint_region_ids`, `staging`, and each operation has
+  `leg_index`/`legs_total`/`route_id`/`waypoint_region_id`.
+  - leg 1 dispatch pulls community stock into in-transit custody and leg 1
+    delivery credits the intermediate controller warehouse account at the
+    waypoint region;
+  - later legs dispatch **only** from the staging warehouse account at
+    `from_region_id` (ledger-enforced via `_source_accounts_for_shipment`,
+    metadata `source_warehouse_id`), then deliver into the next step's warehouse;
+  - `shipment_dict` / `/api/world/shipments` expose the route and leg fields;
+  - cancelling or replanning after an intermediate leg was delivered refunds
+    the staged warehouse stock via a `logistics_refund` transaction
+    (`phase=staged_refund`, `logistics_staged_cargo_refunded` event) and
+    cancels active downstream legs; delivered final cargo is left untouched.
+- Demo: `python scripts/run_staged_logistics_demo.py` →
+  `data/experiments/staged_logistics_demo.{json,md}`: 1 kg coal planned via
+  Afar (276.3 km + 891.3 km, 2 legs); leg 1 departs into in-transit (available
+  coal 0), arrives at Afar (intermediate warehouse holds 1 kg, home warehouse
+  empty, leg 2 planned), leg 2 dispatches Afar stock and delivers into the Omo
+  Kibish warehouse; goal verified, ledger balanced, `unproven=0`,
+  `negative=0`, genesis 89 -> 89.
+
+Stage 29 tests (`tests/test_stage29.py`, 4 tests; total 105):
+- migration 6 adds shipment leg columns/index idempotently to a pre-Stage-29
+  table;
+- 2-leg Ethiopian Highlands -> Afar -> Omo coal route: real distances, leg-1
+  in-transit custody, staged 1 kg at Afar with empty home warehouse, leg-2
+  dispatch sourced from the Afar warehouse only, final home warehouse delivery,
+  route metadata on dispatch/delivery ledger transactions and unchanged genesis;
+- `staging=true` selects the shortest existing-warehouse path (Afar rather than
+  Lake Victoria) and splits 30 kg into 2 trips x 2 legs; tight `max_leg_km`
+  falls back to direct; explicit multi-waypoint route has 3 legs; unknown
+  waypoint is rejected;
+- cancelling while cargo is staged between legs refunds the intermediate
+  warehouse via `logistics_refund` (`phase=staged_refund`), cancels downstream
+  work, restores available stock, leaves home warehouse empty, and keeps ledger
+  balanced.
+
+## Stage 30: event queue priorities, deduplication and SSE push
+
+- Added priority/dedup metadata to `EventJournalService`:
+  - `EVENT_PRIORITY_MAP` (simulation triage policy; payload `priority` can
+    override) with levels `critical`/`high`/`normal`/`low`; `event_priority`,
+    `priority_label`, `event_entity` (equipment unit, goal, agreement,
+    shipment, human, resource) and `event_dedup_key`;
+  - `group_events` collapses pending events by `(controller, event_type,
+    dedup_key/entity)` while preserving all event ids, occurrence count, first/
+    last minute and newest representative line;
+  - `pending_queue(controller_agent_id, minute, limit)` sorts groups by
+    priority/recency and returns top groups plus a summary (`pending_total`,
+    `group_count`, `duplicates_collapsed`, `omitted_groups`, `omitted_events`,
+    `omitted_by_type`, `priority_groups`, `by_entity_kind`, minute bounds);
+  - `journal` events expose `priority`, `priority_label`, `dedup_key`, and
+    controller/global summaries include `pending_by_priority`.
+- Agent prompt (`_production_events_block`) uses the grouped priority queue:
+  - compact queues (<=12 unique events, no duplicates) keep the legacy header
+    and chronological lines; longer/duplicate queues show
+    `PENDING EVENTS FOR YOU (N unprocessed in G unique group(s); showing top
+    K by priority/recency...)` with `[P100 critical]`/`[P90 critical]` lines and
+    duplicate collapse (`[x7 occurrences; minutes ...]`);
+  - `PENDING QUEUE SUMMARY` reports omitted groups/events by type, duplicates
+    collapsed, priority groups, entity groups and minute range; other
+    controllers' events never appear.
+- API/UI: `GET /api/world/events/queue` and
+  `GET /api/world/events/stream` (long-lived SSE stream; each frame is a JSON
+  queue snapshot). The journal panel shows a `world-event-stream-status`, a
+  grouped queue summary and opens an `EventSource` for the selected controller;
+  SSE message changes trigger a journal refresh (polling fallback remains).
+
+Stage 30 tests (`tests/test_stage30.py`, 3 tests; total 108):
+- priority/dedup grouping with 3 equipment_broken + 2 production_goal_verified
+  collapses into 4 groups/7 events (3 duplicates collapsed), entity override
+  for goal events, top-2 omission summary, priority/entity/minute bounds,
+  explicit `dedup_key` + payload priority override, journal priority counts and
+  route/stream contract, unknown controller 404;
+- grouped prompt output for 21 pending events in 7 groups (15 duplicate
+  collapses, primary/recency order, summary counts, other controller excluded);
+- UI contains the SSE stream endpoint, EventSource hooks and queue summary
+  elements.
+
+## Stage 31: explicit gas species, BOF carbon balance and calcination heat
+
+- Registry gas flows are now explicit species instead of lumped placeholders:
+  - `refine_bof`: 0.90 kg pig iron + 0.08 kg O2 + 0.02 kg quicklime -> 0.85 kg
+    crude steel + 0.06 kg slag + 0.0854 kg `bof_offgas_co` + 0.0046 kg
+    `bof_offgas_co2` (total in = out = 1.00 kg);
+  - `coke_from_coal`: 1.428571 kg coal -> 1.0 kg coke + 0.20 kg
+    `coke_oven_gas` + 0.06 kg `coal_tar` + 0.168571 kg `coke_breeze`
+    (coal mass closes exactly);
+  - `calcine_lime` already emitted stoichiometric `carbon_dioxide` (0.44 kg
+    per kg crushed limestone); `separate_air` gas products remain O2/N2/Ar/exhaust.
+- New `app/services/thermo_service.py` (`ThermoService`):
+  - `GAS_SPECIES` elemental/molar table (O2, N2, Ar, CO2, CO, water vapour);
+  - `gas_inventory` lists explicit species by process and separately tracks
+    documented lumped gas/exhaust/volatile byproducts;
+  - `bof_balance` verifies mass and carbon closure using pig-iron carbon 4.3%,
+    crude-steel carbon 0.1% (`thermo.pig_iron_carbon_fraction`,
+    `thermo.crude_steel_carbon_fraction`), oxygen partition and theoretical
+    CO chemical energy (10.1 MJ/kg CO LHV; no recovery efficiency claimed);
+  - `calcination_balance` checks CaCO3 -> CaO + CO2 stoichiometry and computes
+    reaction heat demand 1778 kJ/kg CaCO3 (CRC enthalpy, endothermic);
+  - `air_separation_balance` verifies 10.5 kg in = O2/N2/Ar/exhaust out and
+    oxygen purity of separated gas products;
+  - `metrics` combines all of the above; 4 new `thermo.*` parameters (registry
+    total 410).
+- API: `GET /api/world/thermodynamics` returns the metrics; registry remains
+  55 valid processes.
+
+Stage 31 tests (`tests/test_stage31.py`, 3 tests; total 111):
+- explicit BOF CO/CO2 and coke gas/tar/breeze flows, exact mass balances and
+  valid registry; BOF/coke/calcination/air-separation gas accounting;
+- ThermoService carbon closure (relative error <1%), O2 partition, CO
+  chemical energy, calcination heat (1 kg and 100 kg), air-separation closure
+  and gas species/lumped inventory; API route and parameter group registration.
+
+## Stage 32: emergent professions, culture and in-world information
+
+- **Profile fields and tables**: `Human.profession` and `Human.practice` JSON
+  (migration 7 `human_culture_profession_columns`); new tables `human_traits`,
+  `information_records`, `libraries`, `library_entries`.
+- **CultureService** (`app/services/culture_service.py`):
+  - seeding gives each human a community language trait and a subsistence
+    disposition inferred from actual skills (region/code provenance);
+  - `record_practice` accumulates practice minutes from routine time
+    (foraging/hunting/social/crafting) and real production/logistics/research
+    operations; at 8 h with skill >=0.25 a profession emerges
+    (`profession_emerged`), at 12 h a practice-derived custom/craft/knowledge
+    trait emerges (`culture_trait_emerged`);
+  - social time transmits traits between co-present people
+    (`_teach`/`social_learning_group`, `source=social_learning`,
+    `learned_from_human_id`, `culture_trait_learned`);
+  - newborns inherit language and (probability 0.75) other traits
+    (`inherit_traits`, `culture_trait_inherited`); demography wires this in.
+- **InformationService** (`app/services/information_service.py`):
+  - `observe` reads real ledgered deposit balances and regional population
+    counts with `confidence=1.0` and `source=real_simulation_state`;
+  - `relay_rumor` copies the original value unchanged, records a provenance
+    chain with hop count, decays confidence by 0.65 per hop (minimum 0.15),
+    and requires a co-located carrier when the listener is in another region;
+  - `create_library` consumes ledgered `timber` (0.003 m3) and `plant_fiber`
+    (1.0 kg) from community stock before a library exists;
+    `archive_record`/`archive_local_records` are local and idempotent;
+  - `research` aggregates only accessible own-region records plus library
+    holdings, computes means/min/max and confidence-weighted means from the
+    reported readings (no fabricated measurements), records provenance and
+    2 h `researching` practice; it refuses topics with no evidence;
+  - `auto_observe` records at most one community survey per region per 1440
+    simulated minutes, called from `WorldService.advance_clock`.
+- **Prompt/API**: `AgentService._culture_information_block` adds professions,
+  traits, recent in-world records and local libraries to the system prompt;
+  `WorldService._human_dicts` includes `profession`/`practice`; API endpoints
+  for culture, information and libraries (see list above).
+
+Stage 32 tests (`tests/test_stage32.py`, 4 tests): parameters/migration 7;
+profession/trait emergence, social learning and inheritance; observations,
+two rumor hops, cross-region carrier enforcement, library material consumption,
+archiving, evidence-only research and automatic survey interval; three-day
+routine integration, API/OpenAPI and prompt block with balanced ledger.
+
+## Stage 33: calibrated personal-goal weights
+
+- The 10 survival/realism weights are registered in `app/core/parameters.py`
+  under group `goals` with unit `weight`, source and description; defaults
+  preserve the documented sums (survival 0.35/0.20/0.20/0.15/0.10, realism
+  0.25/0.25/0.30/0.10/0.10).
+- `PersonalGoalService`: `survival_weights()`/`realism_weights()` read the
+  registry; evaluations record `weights_source=parameter_registry` and expose
+  weights at top level and inside `evaluation`; `calibrate_goal_weights()`
+  checks normalization, full-state survival=1.0, focus-only=0.1, half
+  saturation at 2 items and monotone saturation; API
+  `GET /api/world/personal-goals/weights`.
+
+Stage 33 tests (`tests/test_stage33.py`, 2 tests): parameter registration and
+calibration checks; agent evaluation weights/source, focus-only 0.1 and API.
+
+## Stage 34: reliability calibration, natural cobble tools and loaded-cart wear
+
+- **Terrain** (`app/services/terrain_service.py`): real region biomes map to
+  terrain classes with registered multipliers (`logistics.terrain_factor_*`,
+  1.0-1.45), plus `route_terrain_for_path`, `region_edge_cost` and
+  `terrain_weighted_path_cost`; API `GET /api/world/terrain`.
+- **Natural cobble tools**: raw `cobble` used as reusable equipment is mapped
+  by process context to tracked `cobble_hammer` (knapping/crushing) or
+  `stone_anvil` (forging/assembly/press), each with wear points, repair
+  recipes consuming ledgered cobble and automatic `repair:<tool>` planning;
+  the raw ledger resource remains unchanged.
+- **Wear model**: `EquipmentService.apply_use` accepts load, capacity, terrain
+  and stress inputs, applies `wear = base_wear * stress`, stores aggregate
+  `wear_stats`/last context and emits per-unit events as before. Hand carts use
+  `equipment.cart_empty_wear_fraction=0.45` plus the route terrain factor
+  stored on each transport leg.
+- **Reliability diagnostics**: `EquipmentService.reliability_report` compares
+  registered reference use-life/wear against real observed uses, failures,
+  repairs, condition loss normalized by stress and calibration ratio, with
+  explicit `insufficient_data` / `consistent_with_reference` /
+  `diverges_from_reference` statuses; API
+  `GET /api/world/equipment/reliability`.
+
+Stage 34 tests (`tests/test_stage34.py`, 4 tests): terrain parameters and
+region classes; real beneficiation wearing `cobble_hammer` and repairing via
+`repair:cobble_hammer`; anvil use; reliability report from 21 uses/3 failures;
+loaded/terrain hand-cart wear formula and report.
+
+## Stage 35: pack animals, warehouse economics, wages and terrain routing
+
+- **Pack animals**: process `tame_pack_animal` converts 160 kg `wild_game`,
+  8 kg `grain` and 2 kg `plant_fiber` into one 170 kg `pack_animal` with exact
+  mass balance; `pack_animal` is tracked per unit (23rd tracked type), carries
+  60 kg, eats 1.5 kg grain per trip through the ledger and wears by
+  load x terrain; rest/feed recovery costs 2.5 kg grain, 12 h elapsed / 1 h
+  labour. Planner selects porter/hand_cart/pack_animal automatically or by
+  explicit `vehicle=`.
+- **Warehouse ownership/fees**: `warehouses` gains owner type/human, fee
+  resource, storage/handling rate overrides and extra data (migration 8
+  `logistics_economics_columns`); `set_warehouse_terms` configures terms;
+  intake delivery charges handling plus 7 prepaid storage days into
+  `logistics_handling_fee` / `logistics_storage_fee` paid to the owner (human
+  or controller treasury), and later staging legs pay an overstay storage fee
+  after 7 days; API `POST /api/world/warehouses/terms`.
+- **Wages/feed**: each transport operation transfers a ledgered
+  `logistics_wage` in food from community accounts to the porter/teamster
+  (teamster multiplier 1.25); pack feed is ledgered consumption with
+  `purpose=pack_animal_feed`; `GET /api/world/logistics/economics` reports
+  ledger totals.
+- **Terrain routing**: staging route selection uses terrain-weighted Dijkstra
+  edge costs; transport walking time is multiplied by the leg terrain factor
+  and stored as `terrain_adjusted_walking_hours`/`terrain_adjusted_distance_km`
+  alongside route terrain metadata.
+
+Stage 35 tests (`tests/test_stage35.py`, 3 tests): parameters/process/migration
+8/API; pack-animal production, 100 kg coal in two pack trips (60+40),
+ledgered feed, load x terrain wear, teamster wages, default treasury fees,
+breakdown and `repair:pack_animal`; human-owned warehouse with explicit
+storage/handling terms paying another controller's human, porter wage,
+economics summary, unknown vehicle rejection and terrain-weighted path cost.
+
+## Stage 36+ — remaining future directions
+
+Gas mixtures, furnace sensible heat/efficiency, explicit road construction and
+DEM terrain, daily storage accrual/insurance/spoilage, pack-animal veterinary
+care/feed between trips, apprenticeship/cultural evolution and further
+institution/technology chains remain future work.
 
 ## Agent Topics
 

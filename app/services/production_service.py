@@ -23,6 +23,7 @@ the assigned human's energy/hunger, while keeping the clock untouched.
 """
 from __future__ import annotations
 
+import heapq
 import logging
 import math
 from collections import defaultdict
@@ -50,6 +51,7 @@ from app.models.models import (
 )
 from app.services.equipment_service import (
     EquipmentService, is_tracked_equipment, repair_recipe,
+    resolve_tracked_resource,
 )
 from app.services.ledger_service import LedgerService, EPS
 from app.services.logistics_service import LogisticsError, LogisticsService
@@ -130,6 +132,7 @@ class _Ctx:
     regions: dict[int, Region]
     minute: int
     equipment_conditions: dict[str, dict]
+    warehouse_region_ids: tuple[int, ...] = ()
 
 
 class _Planner:
@@ -152,6 +155,10 @@ class _Planner:
             0, int(math.floor(float(self.ctx.stocks.get("hand_cart", 0.0)) + 1e-9))
         )
         self.carts_allocated = 0
+        self.pack_animals_available = max(
+            0, int(math.floor(float(self.ctx.stocks.get("pack_animal", 0.0)) + 1e-9))
+        )
+        self.pack_animals_allocated = 0
         self.logistics_vehicles: dict[str, str] = {}
 
     # ---------- low-level draft helpers ----------
@@ -480,26 +487,264 @@ class _Planner:
             return 1.0
         return float(param("logistics.default_unit_mass_kg"))
 
+    def _requested_vehicle(self) -> str | None:
+        raw = self._root_requirement(
+            "vehicle", "transport_vehicle", "carrier", "logistics_vehicle"
+        )
+        if raw in (None, ""):
+            return None
+        token = str(raw).strip().lower().replace("-", "_").replace(" ", "_")
+        aliases = {
+            "porter": "porter", "walker": "porter", "human": "porter",
+            "hand_cart": "hand_cart", "cart": "hand_cart",
+            "pack_animal": "pack_animal", "pack": "pack_animal",
+            "donkey": "pack_animal", "mule": "pack_animal",
+            "animal": "pack_animal",
+        }
+        vehicle = aliases.get(token)
+        if vehicle is None:
+            raise ProductionError(
+                f"Unknown logistics vehicle '{raw}'; expected porter, "
+                "hand_cart or pack_animal"
+            )
+        return vehicle
+
+    def _vehicle_capacity(self, vehicle: str) -> float:
+        if vehicle == "hand_cart":
+            return float(param("logistics.hand_cart_capacity_kg"))
+        if vehicle == "pack_animal":
+            return float(param("logistics.pack_animal_capacity_kg"))
+        return float(param("logistics.porter_carry_capacity_kg"))
+
     def _logistics_vehicle(self, key: str | None,
                            total_mass: float) -> tuple[float, str]:
         porter_cap = float(param("logistics.porter_carry_capacity_kg"))
-        cart_cap = float(param("logistics.hand_cart_capacity_kg"))
-        if key is None:
-            return porter_cap, "porter"
-        vehicle = self.logistics_vehicles.get(key)
-        if vehicle is None:
-            vehicle = "porter"
-            if (total_mass > porter_cap + EPS
-                    and self.carts_allocated < self.carts_available):
-                vehicle = "hand_cart"
+        explicit = self._requested_vehicle()
+        if key is not None and key in self.logistics_vehicles:
+            vehicle = self.logistics_vehicles[key]
+            if explicit is None and vehicle == "porter" and total_mass > porter_cap + EPS:
+                if self.carts_allocated < self.carts_available:
+                    vehicle = "hand_cart"
+                    self.carts_allocated += 1
+                elif self.pack_animals_allocated < self.pack_animals_available:
+                    vehicle = "pack_animal"
+                    self.pack_animals_allocated += 1
+                self.logistics_vehicles[key] = vehicle
+            return self._vehicle_capacity(vehicle), vehicle
+        if explicit is not None:
+            vehicle = explicit
+            if vehicle == "hand_cart":
+                if self.carts_allocated >= self.carts_available:
+                    raise ProductionError(
+                        "Requested vehicle 'hand_cart' but no community hand "
+                        "cart is available in stock"
+                    )
                 self.carts_allocated += 1
-            self.logistics_vehicles[key] = vehicle
-        elif (vehicle == "porter" and total_mass > porter_cap + EPS
-              and self.carts_allocated < self.carts_available):
+            elif vehicle == "pack_animal":
+                if self.pack_animals_allocated >= self.pack_animals_available:
+                    raise ProductionError(
+                        "Requested vehicle 'pack_animal' but no community pack "
+                        "animal is available in stock"
+                    )
+                self.pack_animals_allocated += 1
+        elif total_mass <= porter_cap + EPS:
+            vehicle = "porter"
+        elif self.carts_allocated < self.carts_available:
             vehicle = "hand_cart"
             self.carts_allocated += 1
+        elif self.pack_animals_allocated < self.pack_animals_available:
+            vehicle = "pack_animal"
+            self.pack_animals_allocated += 1
+        else:
+            vehicle = "porter"
+        if key is not None:
             self.logistics_vehicles[key] = vehicle
-        return (cart_cap if vehicle == "hand_cart" else porter_cap), vehicle
+        return self._vehicle_capacity(vehicle), vehicle
+
+    def _root_requirement(self, *names):
+        reqs = {
+            str(k).strip().lower(): v
+            for k, v in (self.root_spec.result_requirements or {}).items()
+        }
+        for name in names:
+            if name in reqs and reqs[name] not in (None, ""):
+                return reqs[name]
+        return None
+
+    @staticmethod
+    def _requirement_bool(value) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return value != 0
+        if isinstance(value, str):
+            return value.strip().lower() in (
+                "1", "true", "yes", "on", "staged", "staging", "multi_leg",
+                "multi-leg", "relay",
+            )
+        return False
+
+    def _staging_region_id(self, ref) -> int:
+        if isinstance(ref, int) and not isinstance(ref, bool):
+            rid = ref
+        else:
+            raw = str(ref).strip()
+            if not raw:
+                raise ProductionError("Staging waypoint region cannot be empty")
+            if raw.isdigit():
+                rid = int(raw)
+            else:
+                matches = [
+                    region_id for region_id, region in self.ctx.regions.items()
+                    if (str(region.code or "").lower() == raw.lower()
+                        or str(region.name or "").lower() == raw.lower())
+                ]
+                if not matches:
+                    raise ProductionError(
+                        f"Unknown staging waypoint region '{raw}'"
+                    )
+                rid = sorted(matches)[0]
+        if int(rid) not in self.ctx.regions:
+            raise ProductionError(
+                f"Unknown staging waypoint region id {rid}"
+            )
+        return int(rid)
+
+    def _logistics_route_regions(self, origin_id: int,
+                                 home_id: int | None) -> list[int]:
+        """Choose the real-region path for a cargo movement.
+
+        Default: direct origin -> home. Requirements can request staged
+        multi-leg delivery:
+        - ``via=<region code[,code...]>`` forces explicit intermediate
+          warehouse region(s);
+        - ``staging=true``/``multi_leg=true`` routes through the controller's
+          existing regional warehouses (at least one intermediate stop),
+          optionally constrained by ``max_leg_km``; if no staging path exists
+          it falls back to the direct route.
+        Leg distances are real great-circle distances between region coords.
+        """
+        if home_id is None or int(origin_id) == int(home_id):
+            return [int(origin_id)] if home_id is None else [int(origin_id), int(home_id)]
+        origin_id, home_id = int(origin_id), int(home_id)
+        via_raw = self._root_requirement(
+            "via", "staging_via", "waypoints", "waypoint", "logistics_via"
+        )
+        if via_raw not in (None, ""):
+            refs = (list(via_raw) if isinstance(via_raw, (list, tuple))
+                    else [part.strip() for part in
+                          str(via_raw).replace(";", ",").split(",")
+                          if part.strip()])
+            waypoints: list[int] = []
+            for ref in refs:
+                rid = self._staging_region_id(ref)
+                if rid == home_id:
+                    raise ProductionError(
+                        "Staging waypoint cannot be the destination region"
+                    )
+                if rid == origin_id:
+                    continue
+                if rid not in waypoints:
+                    waypoints.append(rid)
+            return [origin_id, *waypoints, home_id]
+
+        staging = self._requirement_bool(self._root_requirement(
+            "staging", "multi_leg", "logistics_staging", "logistics_multi_leg"
+        ))
+        if not staging:
+            return [origin_id, home_id]
+        max_leg_raw = self._root_requirement(
+            "max_leg_km", "logistics_max_leg_km"
+        )
+        max_leg: float | None = None
+        if max_leg_raw not in (None, ""):
+            try:
+                max_leg = float(max_leg_raw)
+            except (TypeError, ValueError) as exc:
+                raise ProductionError(
+                    f"max_leg_km must be a positive number, got {max_leg_raw!r}"
+                ) from exc
+            if max_leg <= 0:
+                raise ProductionError("max_leg_km must be positive")
+        candidates = [
+            rid for rid in sorted(self.ctx.warehouse_region_ids)
+            if rid not in (origin_id, home_id) and rid in self.ctx.regions
+        ]
+        if not candidates:
+            return [origin_id, home_id]
+        nodes = [origin_id, *candidates, home_id]
+
+        def leg_km(a: int, b: int) -> float:
+            ra, rb = self.ctx.regions[a], self.ctx.regions[b]
+            return float(_haversine_km(ra.lat, ra.lon, rb.lat, rb.lon))
+
+        def edge_cost(a: int, b: int) -> float:
+            # Terrain-weighted route cost: raw great-circle distance times the
+            # registered land-cover/relief proxy of both endpoint regions.
+            from app.services.terrain_service import region_terrain_factor
+            ra, rb = self.ctx.regions[a], self.ctx.regions[b]
+            factor = (region_terrain_factor(ra) + region_terrain_factor(rb)) / 2.0
+            return leg_km(a, b) * factor
+
+        # Shortest terrain-weighted path with at least one intermediate
+        # warehouse region.
+        best: dict[tuple[int, int], float] = {(origin_id, 0): 0.0}
+        prev: dict[tuple[int, int], tuple[int, int]] = {}
+        queue: list[tuple[float, int, int]] = [(0.0, origin_id, 0)]
+        found: tuple[int, int] | None = None
+        while queue:
+            dist, node, used = heapq.heappop(queue)
+            if dist > best.get((node, used), float("inf")) + 1e-9:
+                continue
+            if node == home_id and used:
+                found = (home_id, 1)
+                break
+            for nxt in nodes:
+                if nxt == node or nxt == origin_id:
+                    continue
+                if node == origin_id and nxt == home_id:
+                    continue  # staging requested: require a real waypoint
+                raw_edge = leg_km(node, nxt)
+                if max_leg is not None and raw_edge > max_leg + 1e-9:
+                    continue
+                edge = edge_cost(node, nxt)
+                nused = 1 if (used or nxt not in (origin_id, home_id)) else 0
+                if nxt == home_id and not nused:
+                    continue
+                nd = round(dist + edge, 6)
+                key = (nxt, nused)
+                if nd + 1e-9 < best.get(key, float("inf")):
+                    best[key] = nd
+                    prev[key] = (node, used)
+                    heapq.heappush(queue, (nd, nxt, nused))
+        if found is None:
+            return [origin_id, home_id]
+        state_path = [found]
+        while state_path[-1] in prev:
+            state_path.append(prev[state_path[-1]])
+        return [node for node, _ in reversed(state_path)]
+
+    def _logistics_legs(self, route: list[int], dep: dict,
+                        home_id: int | None) -> list[tuple[int, int, float]]:
+        if (len(route) == 2 and int(route[0]) == int(dep["region_id"])
+                and home_id is not None and int(route[1]) == int(home_id)):
+            return [(
+                int(route[0]), int(route[1]),
+                round(float(dep["distance_km"]), 3),
+            )]
+        legs = []
+        for from_id, to_id in zip(route, route[1:]):
+            ra = self.ctx.regions.get(int(from_id))
+            rb = self.ctx.regions.get(int(to_id))
+            if ra is None or rb is None:
+                raise ProductionError(
+                    f"Route references unknown region {from_id}->{to_id}"
+                )
+            legs.append((
+                int(from_id), int(to_id),
+                round(float(_haversine_km(ra.lat, ra.lon, rb.lat, rb.lon)), 3),
+            ))
+        return legs
 
     def _logistics_task_spec(self, process: ProcessDefinition, dep: dict,
                              qty: float, logistics_key: str | None = None) -> dict:
@@ -537,48 +782,117 @@ class _Planner:
         elif remaining > 1e-9:
             amounts[-1] = round(amounts[-1] + remaining, 9)
         trips_total = len(amounts)
+        route = self._logistics_route_regions(int(dep["region_id"]), home_id)
+        legs = self._logistics_legs(route, dep, home_id)
+        legs_total = len(legs)
+        staging = legs_total > 1
+        route_id = (
+            f"{logistics_key or primary.resource}|"
+            + ">".join(str(rid) for rid in route)
+        )[:200]
+        waypoint_ids = route[1:-1]
+        max_leg_raw = self._root_requirement(
+            "max_leg_km", "logistics_max_leg_km"
+        )
+        if (max_leg_raw not in (None, "") and staging
+                and self._root_requirement("via", "staging_via", "waypoints",
+                                           "waypoint", "logistics_via")):
+            try:
+                max_leg = float(max_leg_raw)
+            except (TypeError, ValueError) as exc:
+                raise ProductionError(
+                    f"max_leg_km must be a positive number, got {max_leg_raw!r}"
+                ) from exc
+            for _, _, dist in legs:
+                if dist > max_leg + 1e-6:
+                    raise ProductionError(
+                        f"Staging leg distance {dist} km exceeds max_leg_km={max_leg}"
+                    )
         mode = ("hand_cart with porter" if vehicle == "hand_cart"
-                else "walking and manual carrying over unpaved terrain")
+                else ("pack animal with teamster" if vehicle == "pack_animal"
+                      else "walking and manual carrying over unpaved terrain"))
+        pack_feed = (float(param("logistics.pack_animal_feed_kg_per_trip"))
+                     if vehicle == "pack_animal" else 0.0)
+        from app.services.terrain_service import route_terrain_for_path
+        terrain_meta = route_terrain_for_path(legs, self.ctx.regions)
+        terrain_legs = terrain_meta["legs"]
         ops = []
+        seq = 0
         for idx, amount in enumerate(amounts, start=1):
             load_mass = round(amount * mass_per_unit, 6)
-            ops.append({
-                "seq": idx, "action": "transport_material",
-                "parameters": {
-                    "resource": primary.resource, "amount": amount,
-                    "unit": primary.unit,
-                    "from_region_id": dep["region_id"], "to_region_id": home_id,
-                    "distance_km": dep["distance_km"],
-                    "round_trip_distance_km": round(2.0 * float(dep["distance_km"]), 3),
-                    "deposit_id": dep["deposit_id"],
-                    "trip_number": idx, "trips_total": trips_total,
-                    "load_mass_kg": load_mass,
-                    "mass_per_unit_kg": round(mass_per_unit, 9),
-                    "capacity_kg": round(capacity, 6),
-                    "vehicle_resource": vehicle,
-                    "transport_mode": mode,
-                    "porter_carry_capacity_kg": float(
-                        param("logistics.porter_carry_capacity_kg")
+            for leg_idx, ((from_id, to_id, leg_dist), terrain_leg) in enumerate(
+                zip(legs, terrain_legs), start=1
+            ):
+                seq += 1
+                ops.append({
+                    "seq": seq, "action": "transport_material",
+                    "parameters": {
+                        "resource": primary.resource, "amount": amount,
+                        "unit": primary.unit,
+                        "from_region_id": from_id, "to_region_id": to_id,
+                        "distance_km": leg_dist,
+                        "round_trip_distance_km": round(2.0 * leg_dist, 3),
+                        "deposit_id": dep["deposit_id"],
+                        "trip_number": idx, "trips_total": trips_total,
+                        "leg_index": leg_idx, "legs_total": legs_total,
+                        "route_id": route_id,
+                        "route_regions": list(route),
+                        "staging": staging,
+                        "waypoint_region_id": (
+                            to_id if leg_idx < legs_total else None
+                        ),
+                        "final_destination_region_id": home_id,
+                        "source_warehouse_required": leg_idx > 1,
+                        "load_mass_kg": load_mass,
+                        "mass_per_unit_kg": round(mass_per_unit, 9),
+                        "capacity_kg": round(capacity, 6),
+                        "vehicle_resource": vehicle,
+                        "transport_mode": mode,
+                        "terrain_factor": terrain_leg["terrain_factor"],
+                        "terrain_classes": terrain_leg["terrain_classes"],
+                        "route_terrain_factor": terrain_meta[
+                            "route_terrain_factor"
+                        ],
+                        "feed_resource": "grain" if pack_feed > 0 else None,
+                        "feed_kg_per_trip": round(pack_feed, 6),
+                        "porter_carry_capacity_kg": float(
+                            param("logistics.porter_carry_capacity_kg")
+                        ),
+                    },
+                    "verification": (
+                        f"trip {idx}/{trips_total} leg {leg_idx}/{legs_total}: "
+                        "delivered quantity counted at destination warehouse"
                     ),
-                },
-                "verification": (
-                    f"trip {idx}/{trips_total}: delivered quantity counted at "
-                    "destination warehouse"
-                ),
-            })
+                })
+        route_label = " -> ".join(
+            (self.ctx.regions[rid].name if rid in self.ctx.regions
+             else str(rid)) for rid in route
+        )
         spec = TaskSpec(
             goal=(f"Transport {qty} {primary.unit} ({total_mass:g} kg) of "
-                  f"{primary.resource} in {trips_total} trip(s) with {vehicle} "
-                  f"from {origin.name if origin else dep['region_id']} to "
-                  f"{home.name if home else home_id}"),
+                  f"{primary.resource} in {trips_total} trip(s) x {legs_total} "
+                  f"leg(s) with {vehicle} along {route_label}"
+                  + (f" via {len(waypoint_ids)} staging warehouse(s)"
+                     if staging else "")),
             result_requirements={
                 "output_resource": primary.resource, "quantity": qty,
                 "unit": primary.unit, "delivered_to_region_id": home_id,
                 "tolerance": "exact counted quantity",
                 "trip_count": trips_total,
+                "leg_count": legs_total,
+                "route_regions": list(route),
+                "waypoint_region_ids": list(waypoint_ids),
+                "staging": staging,
                 "total_mass_kg": total_mass,
                 "capacity_kg": round(capacity, 6),
                 "vehicle_resource": vehicle,
+                **(
+                    {
+                        "feed_resource": "grain",
+                        "feed_kg_per_trip": round(pack_feed, 6),
+                        "total_feed_kg": round(pack_feed * trips_total, 6),
+                    } if pack_feed > 0 else {}
+                ),
             },
             inputs=[{"resource": primary.resource, "quantity": qty,
                      "unit": primary.unit, "at_region_id": dep["region_id"],
@@ -587,11 +901,27 @@ class _Planner:
                 f"stock at origin deposit {dep['deposit_id']} covers {qty} {primary.unit}",
                 "route between regions is passable",
                 f"carrier '{vehicle}' capacity {capacity:g} kg covers each trip load",
+                *(
+                    [f"pack animals are rested/operational and {pack_feed:g} kg "
+                     "grain feed is available per trip"]
+                    if pack_feed > 0 else []
+                ),
+                *(
+                    ["staging warehouses at waypoint regions receive and hold cargo between legs"]
+                    if staging else []
+                ),
             ],
             operations=ops,
             actors=[{"role": "transporter", "region_id": home_id}],
             physical_constraints={
                 "distance_km": dep["distance_km"],
+                "route_distance_km": round(
+                    sum(dist for _, _, dist in legs), 3
+                ),
+                "leg_count": legs_total,
+                "route_regions": list(route),
+                "waypoint_region_ids": list(waypoint_ids),
+                "staging": staging,
                 "mode": mode,
                 "vehicle_resource": vehicle,
                 "porter_carry_capacity_kg": float(
@@ -600,6 +930,24 @@ class _Planner:
                 "capacity_kg": round(capacity, 6),
                 "total_mass_kg": total_mass,
                 "trip_count": trips_total,
+                "operation_count": len(ops),
+                "route_terrain_factor": terrain_meta["route_terrain_factor"],
+                "leg_terrain": [
+                    {
+                        "from_region_id": leg["from_region_id"],
+                        "to_region_id": leg["to_region_id"],
+                        "terrain_factor": leg["terrain_factor"],
+                        "terrain_classes": leg["terrain_classes"],
+                    }
+                    for leg in terrain_legs
+                ],
+                **(
+                    {
+                        "feed_resource": "grain",
+                        "feed_kg_per_trip": round(pack_feed, 6),
+                        "total_feed_kg": round(pack_feed * trips_total, 6),
+                    } if pack_feed > 0 else {}
+                ),
             },
             outputs=[{"resource": primary.resource, "quantity": qty,
                       "unit": primary.unit, "region_id": home_id}],
@@ -672,9 +1020,11 @@ class _Planner:
             keys.append(key)
         return keys
 
-    def _equipment_needs_repair(self, resource: str) -> bool:
-        state = self.ctx.equipment_conditions.get(str(resource))
-        if state is None or repair_recipe(resource) is None:
+    def _equipment_needs_repair(self, resource: str,
+                                process_id: str | None = None) -> bool:
+        canonical = resolve_tracked_resource(resource, process_id)
+        state = self.ctx.equipment_conditions.get(str(canonical))
+        if state is None or repair_recipe(canonical) is None:
             return False
         if "needs_repair" in state:
             return bool(state.get("needs_repair"))
@@ -682,19 +1032,23 @@ class _Planner:
         return bool(state.get("broken") or float(state.get("condition", 100.0))
                     <= critical)
 
-    def _repair_unit_index(self, resource: str) -> int:
-        state = self.ctx.equipment_conditions.get(str(resource)) or {}
+    def _repair_unit_index(self, resource: str,
+                           process_id: str | None = None) -> int:
+        canonical = resolve_tracked_resource(resource, process_id)
+        state = self.ctx.equipment_conditions.get(str(canonical)) or {}
         target = state.get("repair_unit_index")
         return int(target) if target is not None else 1
 
-    def _repair_unit_indices(self, resource: str) -> list[int]:
-        state = self.ctx.equipment_conditions.get(str(resource)) or {}
+    def _repair_unit_indices(self, resource: str,
+                             process_id: str | None = None) -> list[int]:
+        canonical = resolve_tracked_resource(resource, process_id)
+        state = self.ctx.equipment_conditions.get(str(canonical)) or {}
         raw = state.get("repair_unit_indices")
         if raw:
             indices = sorted({int(x) for x in raw if int(x) > 0})
             if indices:
                 return indices
-        return [self._repair_unit_index(resource)]
+        return [self._repair_unit_index(canonical)]
 
     def _ensure_logistics_repair_dependency(self, lnode: dict,
                                             stack: tuple[str, ...]) -> None:
@@ -703,16 +1057,17 @@ class _Planner:
             .get("task_spec", {})
             .get("physical_constraints", {})
         )
-        if (str(constraints.get("vehicle_resource") or "") == "hand_cart"
-                and self._equipment_needs_repair("hand_cart")):
+        vehicle = str(constraints.get("vehicle_resource") or "")
+        if (vehicle in ("hand_cart", "pack_animal")
+                and self._equipment_needs_repair(vehicle)):
             repair_key = self._ensure_repair_task(
-                "hand_cart", stack,
-                unit_indices=self._repair_unit_indices("hand_cart"),
+                vehicle, stack,
+                unit_indices=self._repair_unit_indices(vehicle),
             )
             self._upsert_edge(
                 lnode["key"], repair_key, "depends_on",
-                "repair:hand_cart", "all", "repair", 1.0, "task",
-                True, {"equipment": "hand_cart"},
+                f"repair:{vehicle}", "all", "repair", 1.0, "task",
+                True, {"equipment": vehicle},
             )
 
     def _ensure_reusable_equipment(self, option, stack: tuple[str, ...]) -> str:
@@ -851,16 +1206,20 @@ class _Planner:
                 if selected:
                     if option.reusable:
                         target_key = self._ensure_reusable_equipment(option, stack)
-                        if self._equipment_needs_repair(option.resource):
+                        canonical = resolve_tracked_resource(
+                            option.resource, process.id
+                        )
+                        if self._equipment_needs_repair(canonical):
                             repair_key = self._ensure_repair_task(
-                                option.resource, stack,
-                                unit_indices=self._repair_unit_indices(option.resource),
+                                canonical, stack,
+                                unit_indices=self._repair_unit_indices(canonical),
                             )
                             self._upsert_edge(
                                 pnode["key"], repair_key, "depends_on",
-                                f"repair:{option.resource}", "all", "repair",
+                                f"repair:{canonical}", "all", "repair",
                                 1.0, "task", True,
-                                {"equipment": option.resource},
+                                {"equipment": canonical,
+                                 "source_resource": option.resource},
                             )
                     else:
                         # Created when the first batch is added below.
@@ -1397,20 +1756,40 @@ class _Planner:
         drafts: list[dict] = []
         for idx, ts_op in enumerate(ts_ops, start=1):
             base = dict(ts_op.get("parameters") or {})
+            op_dist = float(base.get("distance_km") or dist)
+            op_round_trip = float(
+                base.get("round_trip_distance_km") or 2.0 * op_dist
+            )
+            op_terrain = float(
+                base.get("terrain_factor")
+                or base.get("route_terrain_factor") or 1.0
+            )
+            op_walking_hours = (
+                (op_round_trip / speed) * op_terrain if speed > 0 else 0.0
+            )
+            op_days = (
+                (op_walking_hours / walking_hours_day)
+                if walking_hours_day > 0 else 0.0
+            )
+            op_elapsed_minutes = max(1.0, round(op_days * 1440.0, 3))
+            op_labor_minutes = max(1.0, round(op_walking_hours * 60.0, 3))
             qty = float(base.get("amount", result_req.get("quantity", 0.0)) or 0.0)
             params = {
                 **base,
                 "amount": _round(qty, 9),
-                "distance_km": _round(float(base.get("distance_km") or dist), 3),
-                "round_trip_distance_km": _round(
-                    float(base.get("round_trip_distance_km") or round_trip), 3
+                "distance_km": _round(op_dist, 3),
+                "round_trip_distance_km": _round(op_round_trip, 3),
+                "terrain_adjusted_walking_hours": _round(op_walking_hours, 3),
+                "terrain_adjusted_distance_km": _round(
+                    op_dist * op_terrain, 3
                 ),
-                "walking_hours": _round(walking_hours, 3),
+                "walking_hours": _round(op_walking_hours, 3),
                 "skill": {},
                 "crew_limit": 1,
-                "elapsed_minutes": elapsed_minutes,
-                "labor_minutes": labor_minutes,
+                "elapsed_minutes": op_elapsed_minutes,
+                "labor_minutes": op_labor_minutes,
             }
+            params["travel_days"] = _round(op_days, 4)
             # Ensure every required transport parameter is concrete.
             params.setdefault("resource", node.get("resource_type") or "")
             params.setdefault("unit", node.get("unit") or "unit")
@@ -1422,6 +1801,14 @@ class _Planner:
                               (node["extra_data"] or {}).get("deposit_id"))
             params.setdefault("trip_number", idx)
             params.setdefault("trips_total", len(ts_ops))
+            params.setdefault("leg_index", 1)
+            params.setdefault("legs_total", 1)
+            params.setdefault("route_id", None)
+            params.setdefault(
+                "route_regions",
+                [params.get("from_region_id"), params.get("to_region_id")],
+            )
+            params.setdefault("staging", False)
             missing = validate_operation("transport_material", params)
             if missing:
                 node["extra_data"]["execution_blocker"] = (
@@ -1440,7 +1827,7 @@ class _Planner:
                 "parameters": params,
                 "preconditions": preconditions,
                 "verification": verification,
-                "duration_minutes": elapsed_minutes,
+                "duration_minutes": op_elapsed_minutes,
                 "activity": "travel",
                 "template_kind": "logistics",
             })
@@ -1931,12 +2318,21 @@ class ProductionService:
         equipment_conditions = await EquipmentService(self.session).load_conditions(
             controller_agent_id
         )
+        warehouse_region_ids = tuple(sorted({
+            int(w.region_id) for w in (await self.session.execute(
+                select(Warehouse).where(
+                    Warehouse.controller_agent_id == int(controller_agent_id)
+                )
+            )).scalars().all()
+            if w.region_id is not None
+        }))
         return _Ctx(
             agent=agent, humans=humans, human_ids=human_ids,
             home_region=home_region, home_region_id=home_region_id,
             stocks=dict(stocks), deposits=dict(deposits_by_resource),
             regions=regions, minute=minute,
             equipment_conditions=equipment_conditions,
+            warehouse_region_ids=warehouse_region_ids,
         )
 
     async def _controller_humans(self, agent_id: int) -> list[Human]:
@@ -3960,6 +4356,209 @@ class ProductionService:
                 )).scalars().all()))
         return accounts
 
+    async def _consume_pack_animal_feed(self, goal: ProductionGoal,
+                                        op: ProductionOperation,
+                                        human_ids: list[int], params: dict,
+                                        minute: int) -> list[dict]:
+        feed = float(params.get("feed_kg_per_trip") or 0.0)
+        if feed <= EPS:
+            feed = float(param("logistics.pack_animal_feed_kg_per_trip"))
+        if feed <= EPS:
+            return []
+        resource = str(params.get("feed_resource") or "grain")
+        accounts = await self._accounts_for_resource(
+            human_ids, resource, goal.controller_agent_id
+        )
+        available = sum(float(a.balance or 0.0) for a in accounts)
+        if available + EPS < feed:
+            raise ProductionError(
+                f"Not enough {resource} to feed pack animal for transport "
+                f"operation {op.id}: need {_round(feed)} kg, have {_round(available)}"
+            )
+        remaining = float(feed)
+        records: list[dict] = []
+        for account in accounts:
+            if remaining <= EPS:
+                break
+            take = min(remaining, float(account.balance or 0.0))
+            if take <= EPS:
+                continue
+            tx = await self.ledger.consume(
+                account.id, take,
+                description=(
+                    f"Pack animal feed for transport trip "
+                    f"{params.get('trip_number')}/{params.get('trips_total')} "
+                    f"leg {params.get('leg_index')}/{params.get('legs_total')}: "
+                    f"{_round(take)} kg {resource}"
+                ),
+                sim_minute=int(minute),
+                initiator_agent_id=goal.controller_agent_id,
+            )
+            tx.meta = {
+                **dict(tx.meta or {}),
+                "production_goal_id": goal.id,
+                "operation_id": op.id,
+                "process_id": "transport_material",
+                "purpose": "pack_animal_feed",
+                "controller_agent_id": goal.controller_agent_id,
+                "vehicle_resource": "pack_animal",
+                "resource": resource,
+                "input_resource": resource,
+                "amount": _round(take, 6),
+                "unit": account.unit or "kg",
+                "feed_per_trip": _round(feed, 6),
+                "trip_number": int(params.get("trip_number") or 1),
+                "leg_index": int(params.get("leg_index") or 1),
+                "account_id": account.id,
+                "owner_type": account.owner_type,
+                "owner_id": account.owner_id,
+            }
+            records.append({
+                "transaction_id": tx.id,
+                "resource": resource,
+                "amount": _round(take, 6),
+                "unit": account.unit or "kg",
+                "account_id": account.id,
+            })
+            remaining -= take
+        if remaining > EPS:
+            raise ProductionError(
+                f"Pack animal feed consumption short by {_round(remaining)} kg"
+            )
+        return records
+
+    async def _pay_transport_wage(self, goal: ProductionGoal,
+                                  op: ProductionOperation, actor: Human,
+                                  human_ids: list[int], params: dict,
+                                  shipment: LogisticsShipment,
+                                  minute: int) -> dict:
+        vehicle = str(
+            params.get("vehicle_resource") or shipment.vehicle_resource
+            or "porter"
+        )
+        role = "teamster" if vehicle in ("hand_cart", "pack_animal") else "porter"
+        labor_hours = float(params.get("labor_minutes") or 0.0) / 60.0
+        if labor_hours <= EPS:
+            labor_hours = float(params.get("walking_hours") or 0.0)
+        if labor_hours <= EPS:
+            labor_hours = max(
+                1.0, float(params.get("elapsed_minutes") or 0.0) / 60.0
+            )
+        walking_hours_day = float(param("travel.walking_hours_per_day"))
+        labor_days = (
+            labor_hours / walking_hours_day
+            if walking_hours_day > 0 else labor_hours
+        )
+        rate = float(param("logistics.porter_wage_kg_food_per_labor_day"))
+        min_wage = float(param("logistics.porter_min_wage_kg_food_per_trip"))
+        multiplier = (
+            float(param("logistics.teamster_wage_multiplier"))
+            if role == "teamster" else 1.0
+        )
+        amount = round(
+            max(min_wage, rate * labor_days * multiplier), 6
+        )
+        base_result = {
+            "paid": False,
+            "role": role,
+            "resource": "food",
+            "amount": 0.0,
+            "labor_hours": _round(labor_hours, 3),
+            "labor_days": _round(labor_days, 4),
+            "rate": rate,
+            "multiplier": multiplier,
+            "actor_human_id": actor.id,
+            "transaction_ids": [],
+            "payments": [],
+        }
+        if amount <= EPS:
+            return base_result
+        payer_ids = [int(x) for x in human_ids if int(x) != int(actor.id)]
+        accounts: list[Account] = []
+        if payer_ids:
+            accounts = list((await self.session.execute(
+                select(Account).where(
+                    Account.owner_type == "human",
+                    Account.owner_id.in_(payer_ids),
+                    Account.resource_type == "food",
+                    Account.balance > EPS,
+                ).order_by(Account.balance.desc(), Account.id)
+            )).scalars().all())
+        available = sum(float(a.balance or 0.0) for a in accounts)
+        if available + EPS < amount:
+            raise ProductionError(
+                f"Insufficient food in community stock to pay {role} wage "
+                f"for operation {op.id}: need {_round(amount)} kg, have "
+                f"{_round(available)}"
+            )
+        target = await self.ledger.get_or_create_account(
+            "human", actor.id, "food", "kg"
+        )
+        remaining = amount
+        tx_ids: list[int] = []
+        payments: list[dict] = []
+        for account in accounts:
+            if remaining <= EPS:
+                break
+            take = min(remaining, float(account.balance or 0.0))
+            if take <= EPS:
+                continue
+            tx = await self.ledger.transfer(
+                account.id, target.id, take, kind="logistics_wage",
+                description=(
+                    f"{role.capitalize()} wage to {actor.name} for shipment "
+                    f"#{shipment.id} trip {params.get('trip_number')}/"
+                    f"{params.get('trips_total')} leg {params.get('leg_index')}/"
+                    f"{params.get('legs_total')}: {_round(take)} kg food"
+                ),
+                initiator_agent_id=goal.controller_agent_id,
+                sim_minute=int(minute),
+                meta={
+                    "phase": "wage",
+                    "production_goal_id": goal.id,
+                    "operation_id": op.id,
+                    "controller_agent_id": goal.controller_agent_id,
+                    "shipment_id": shipment.id,
+                    "warehouse_id": shipment.warehouse_id,
+                    "trip_number": int(params.get("trip_number") or 1),
+                    "leg_index": int(params.get("leg_index") or 1),
+                    "vehicle_resource": vehicle,
+                    "wage_role": role,
+                    "worker_human_id": actor.id,
+                    "payer_human_id": account.owner_id,
+                    "payer_account_id": account.id,
+                    "wage_resource": "food",
+                    "wage_amount": _round(take, 6),
+                    "total_wage": _round(amount, 6),
+                    "labor_hours": _round(labor_hours, 3),
+                    "labor_days": _round(labor_days, 4),
+                    "rate_kg_food_per_labor_day": rate,
+                    "multiplier": multiplier,
+                    "distance_km": params.get("distance_km"),
+                    "terrain_factor": params.get("terrain_factor"),
+                },
+            )
+            tx_ids.append(tx.id)
+            payments.append({
+                "payer_human_id": account.owner_id,
+                "account_id": account.id,
+                "amount": _round(take, 6),
+                "transaction_id": tx.id,
+            })
+            remaining -= take
+        if remaining > EPS:
+            raise ProductionError(
+                f"Porter wage payment short by {_round(remaining)} kg food"
+            )
+        return {
+            **base_result,
+            "paid": True,
+            "amount": amount,
+            "transaction_ids": tx_ids,
+            "payments": payments,
+            "target_account_id": target.id,
+        }
+
     async def _execute_operation(self, goal: ProductionGoal, pnode: ProductionNode,
                                  op: ProductionOperation, humans: list[Human],
                                  human_ids: list[int], cursor: int,
@@ -4028,6 +4627,7 @@ class ProductionService:
             )
             if usage is not None:
                 equipment_usage.append(usage)
+                tracked_name = str(usage.get("resource_type") or equip_resource)
                 unit_bit = (
                     f" unit #{usage['unit_index']}"
                     if usage.get("unit_index") is not None else ""
@@ -4035,11 +4635,11 @@ class ProductionService:
                 if usage.get("broken"):
                     if usage.get("already_broken"):
                         raise ProductionError(
-                            f"Equipment '{equip_resource}'{unit_bit} is broken; "
+                            f"Equipment '{tracked_name}'{unit_bit} is broken; "
                             f"repair required before {op.process_id}"
                         )
                     raise ProductionError(
-                        f"Equipment '{equip_resource}'{unit_bit} broke down during "
+                        f"Equipment '{tracked_name}'{unit_bit} broke down during "
                         f"{op.process_id} (condition {usage['condition_after']}); "
                         "repair required"
                     )
@@ -4377,11 +4977,16 @@ class ProductionService:
             unit = str(params.get("unit") or "unit")
             node = await self.session.get(ProductionNode, op.node_id)
             completed_minute = int(cursor)
-            if str(params.get("vehicle_resource") or "") == "hand_cart":
+            vehicle = str(params.get("vehicle_resource") or "porter")
+            feed_records: list[dict] = []
+            if vehicle == "hand_cart":
                 cart_usage = await equipment_svc.apply_use(
                     goal.controller_agent_id, "hand_cart", completed_minute,
                     goal_id=goal.id, operation_id=op.id,
                     process_id="transport_material",
+                    load_mass_kg=float(params.get("load_mass_kg") or 0.0),
+                    capacity_kg=float(params.get("capacity_kg") or 0.0),
+                    terrain_factor=float(params.get("terrain_factor") or 1.0),
                 )
                 if cart_usage is not None:
                     record.setdefault("equipment_usage", []).append(cart_usage)
@@ -4398,6 +5003,38 @@ class ProductionService:
                             f"transport_material (condition "
                             f"{cart_usage.get('condition_after')}); repair required"
                         )
+            elif vehicle == "pack_animal":
+                # Feed is physically consumed for the trip before transport.
+                feed_records = await self._consume_pack_animal_feed(
+                    goal, op, human_ids, params, completed_minute,
+                )
+                pack_usage = await equipment_svc.apply_use(
+                    goal.controller_agent_id, "pack_animal", completed_minute,
+                    goal_id=goal.id, operation_id=op.id,
+                    process_id="transport_material",
+                    load_mass_kg=float(params.get("load_mass_kg") or 0.0),
+                    capacity_kg=float(params.get("capacity_kg") or 0.0),
+                    terrain_factor=float(params.get("terrain_factor") or 1.0),
+                    empty_fraction=float(param(
+                        "logistics.pack_animal_empty_wear_fraction"
+                    )),
+                )
+                if pack_usage is not None:
+                    record.setdefault("equipment_usage", []).append(pack_usage)
+                    if pack_usage.get("broken"):
+                        op.status = "failed"
+                        unit_bit = f" unit #{pack_usage.get('unit_index')}"
+                        if pack_usage.get("already_broken"):
+                            raise ProductionError(
+                                f"Equipment 'pack_animal'{unit_bit} is broken; "
+                                "rest/feed recovery required before transport_material"
+                            )
+                        raise ProductionError(
+                            f"Equipment 'pack_animal'{unit_bit} broke down during "
+                            f"transport_material (condition "
+                            f"{pack_usage.get('condition_after')}); rest/feed "
+                            "repair required"
+                        )
             logistics = LogisticsService(self.session)
             shipment = await logistics.get_shipment_for_operation(op.id)
             if shipment is None:
@@ -4405,6 +5042,9 @@ class ProductionService:
                     goal, op, depart_minute=completed_minute,
                     arrive_minute=completed_minute,
                 )
+            wage = await self._pay_transport_wage(
+                goal, op, actor, human_ids, params, shipment, completed_minute,
+            )
             try:
                 if shipment.status == "planned":
                     await logistics.dispatch(
@@ -4460,8 +5100,23 @@ class ProductionService:
                 "delivery_transaction_id": delivered.get("delivery_transaction_id"),
                 "trip_number": int(params.get("trip_number") or 1),
                 "trips_total": int(params.get("trips_total") or 1),
+                "leg_index": int(params.get("leg_index") or 1),
+                "legs_total": int(params.get("legs_total") or 1),
+                "route_id": params.get("route_id") or shipment.route_id,
+                "route_regions": list(
+                    params.get("route_regions")
+                    or extra_shipment.get("route_regions") or []
+                ),
+                "staging": bool(params.get("staging")),
+                "waypoint_region_id": params.get("waypoint_region_id"),
                 "load_mass_kg": params.get("load_mass_kg"),
-                "vehicle_resource": params.get("vehicle_resource") or "porter",
+                "vehicle_resource": vehicle,
+                "terrain_factor": params.get("terrain_factor"),
+                "route_terrain_factor": params.get("route_terrain_factor"),
+                "feed_consumed": feed_records,
+                "wage": wage,
+                "fees": delivered.get("fees") or [],
+                "fee_transaction_ids": delivered.get("fee_transaction_ids") or [],
             }
             if node is not None:
                 extra = dict(node.extra_data or {})
@@ -4485,8 +5140,18 @@ class ProductionService:
                 "shipment_id": shipment.id,
                 "shipment_status": shipment.status,
                 "warehouse_id": shipment.warehouse_id,
+                "route_id": delivery["route_id"],
+                "leg_index": delivery["leg_index"],
+                "legs_total": delivery["legs_total"],
                 "dispatch_transaction_ids": delivery["dispatch_transaction_ids"],
                 "delivery_transaction_id": delivery["delivery_transaction_id"],
+                "terrain_factor": delivery["terrain_factor"],
+                "wage_transaction_ids": (wage or {}).get("transaction_ids") or [],
+                "wage_amount": (wage or {}).get("amount", 0.0),
+                "feed_transaction_ids": [
+                    row["transaction_id"] for row in feed_records
+                ],
+                "fee_transaction_ids": delivery["fee_transaction_ids"],
             }
             self.session.add(EventLog(
                 event_type="production_logistics_delivered",
@@ -4503,6 +5168,19 @@ class ProductionService:
                     "delivery_transaction_id": delivery["delivery_transaction_id"],
                     "trip_number": delivery["trip_number"],
                     "trips_total": delivery["trips_total"],
+                    "leg_index": delivery["leg_index"],
+                    "legs_total": delivery["legs_total"],
+                    "route_id": delivery["route_id"],
+                    "staging": delivery["staging"],
+                    "waypoint_region_id": delivery["waypoint_region_id"],
+                    "terrain_factor": delivery["terrain_factor"],
+                    "wage_amount": (wage or {}).get("amount", 0.0),
+                    "wage_role": (wage or {}).get("role"),
+                    "wage_transaction_ids": (wage or {}).get("transaction_ids") or [],
+                    "feed_transaction_ids": [
+                        row["transaction_id"] for row in feed_records
+                    ],
+                    "fee_transaction_ids": delivery["fee_transaction_ids"],
                 },
             ))
 
@@ -4581,11 +5259,53 @@ class ProductionService:
         record["energy_delta"] = _round(total_energy_delta, 4)
         record["actor_human_id"] = actor.id
         record["actor_name"] = actor.name
+        # Stage 32: real work contributes to emergent profession/cultural practice.
+        try:
+            from app.services.culture_service import CultureService
+            practice_key = self._practice_key_for_operation(op, params)
+            practice_minutes = max(1.0, labor_minutes if labor_minutes > 0 else elapsed_minutes)
+            await CultureService(self.session).record_practice(
+                actor.id, practice_key, practice_minutes, int(cursor),
+                process_id=op.process_id, region_id=actor.region_id,
+            )
+            record["practice"] = {
+                "practice_key": practice_key,
+                "minutes": _round(practice_minutes, 3),
+                "profession": actor.profession or "",
+            }
+        except Exception:
+            logger.warning("operation practice recording failed", exc_info=True)
         op.result = {**(record.get("result") or {}), "crew": crew_info}
         if not scheduled_completion:
             op.energy_cost_index = max(0.0, round(-total_energy_delta, 4))
         await self.session.flush()
         return record
+
+    @staticmethod
+    def _practice_key_for_operation(op: ProductionOperation,
+                                    params: dict | None = None) -> str:
+        action = str(op.action or "")
+        process_id = str(op.process_id or "").lower()
+        if action == "transport_material":
+            return "transport"
+        if action == "research_assay":
+            return "researching"
+        if action == "maintain_tool" or op.category == "maintenance":
+            return "repairing"
+        if op.category == "extraction" or action in (
+            "extract_from_deposit", "gather_surface",
+        ):
+            return "extraction"
+        if process_id.startswith("build_") or action == "build_structure":
+            return "building"
+        if any(token in process_id for token in (
+            "smelt", "forge", "refine", "cast", "roll", "bof", "blast",
+            "coke", "calcine", "separate_air", "press", "oil",
+        )):
+            return "smithing"
+        if process_id.startswith("assemble") or action == "assemble_parts":
+            return "crafting"
+        return "crafting"
 
     # ---------- serialization / queries ----------
     @staticmethod

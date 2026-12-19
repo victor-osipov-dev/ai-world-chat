@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.parameters import (
+    EQUIPMENT_WEAR_CLASSES,
     EQUIPMENT_WEAR_SPECS,
     INDUSTRIAL_EQUIPMENT_SPECS,
     INDUSTRIAL_REPAIR_SPECS,
@@ -39,7 +40,46 @@ TRACKED_EQUIPMENT: tuple[str, ...] = (
     "steel_saw",
     "stone_axe",
     "hand_cart",
+    "cobble_hammer",
+    "stone_anvil",
+    "pack_animal",
 )
+
+# Raw river cobble is a reusable tool in several bootstrap processes. Stage 34
+# tracks the natural tools physically worn by those uses: knapping/crushing and
+# bloomery/assembly work wear a hand cobble hammer; hot-metal forging, riveting
+# and press work load a cobble anvil/press block. The ledger resource remains
+# raw `cobble` (so material balances are unchanged) while its condition is
+# tracked per canonical natural-tool unit.
+NATURAL_ANVIL_PROCESSES: frozenset[str] = frozenset({
+    "forge_heat_treat_blade", "forge_rivet", "assemble_shovel",
+    "press_flaxseed_oil",
+})
+
+
+def resolve_tracked_resource(resource_type: str,
+                             process_id: str | None = None) -> str:
+    raw = str(resource_type or "")
+    if raw == "cobble":
+        return ("stone_anvil"
+                if str(process_id or "") in NATURAL_ANVIL_PROCESSES
+                else "cobble_hammer")
+    return raw
+
+
+def load_stress_factor(mass_kg: float | None,
+                       capacity_kg: float | None,
+                       empty_fraction: float | None = None
+                       ) -> tuple[float, float | None]:
+    """Load-damage multiplier for a vehicle trip (1.0 at rated capacity)."""
+    if mass_kg is None or capacity_kg is None or float(capacity_kg) <= 0:
+        return 1.0, None
+    ratio = max(0.0, min(1.0, float(mass_kg) / float(capacity_kg)))
+    empty = float(
+        param("equipment.cart_empty_wear_fraction")
+        if empty_fraction is None else empty_fraction
+    )
+    return round(empty + (1.0 - empty) * ratio, 6), round(ratio, 6)
 
 REPAIR_RECIPES: dict[str, dict] = {
     "forge_hearth": {
@@ -103,6 +143,51 @@ REPAIR_RECIPES["hand_cart"] = {
     "source": (
         "Simulation-scale wooden hand-cart overhaul estimate: "
         "production.repair_hand_cart_* parameters (low confidence)."
+    ),
+}
+
+REPAIR_RECIPES["cobble_hammer"] = {
+    "inputs": (
+        ("cobble", "production.repair_cobble_hammer_cobble_kg", "kg"),
+    ),
+    "elapsed_hours_key": "production.repair_cobble_hammer_elapsed_hours",
+    "labor_hours_key": "production.repair_cobble_hammer_labor_hours",
+    "action_taken": "Select fresh river cobble, re-peck and grind a working hammer face",
+    "method": "cobble_re_peck_and_grind",
+    "skill_key": "production.min_toolmaking_skill",
+    "source": (
+        "Simulation-scale natural cobble hammer refurbishment estimate: "
+        "production.repair_cobble_hammer_* parameters (low confidence)."
+    ),
+}
+
+REPAIR_RECIPES["stone_anvil"] = {
+    "inputs": (
+        ("cobble", "production.repair_stone_anvil_cobble_kg", "kg"),
+    ),
+    "elapsed_hours_key": "production.repair_stone_anvil_elapsed_hours",
+    "labor_hours_key": "production.repair_stone_anvil_labor_hours",
+    "action_taken": "Re-dress, level and test the natural cobble anvil/press block",
+    "method": "anvil_surface_re_dressing",
+    "skill_key": "production.min_toolmaking_skill",
+    "source": (
+        "Simulation-scale natural stone anvil refurbishment estimate: "
+        "production.repair_stone_anvil_* parameters (low confidence)."
+    ),
+}
+
+REPAIR_RECIPES["pack_animal"] = {
+    "inputs": (
+        ("grain", "production.repair_pack_animal_grain_kg", "kg"),
+    ),
+    "elapsed_hours_key": "production.repair_pack_animal_elapsed_hours",
+    "labor_hours_key": "production.repair_pack_animal_labor_hours",
+    "action_taken": "Rest, feed grain, inspect hooves/saddle and recover the pack animal",
+    "method": "fodder_rest_and_hoof_care",
+    "skill_key": "production.min_toolmaking_skill",
+    "source": (
+        "Simulation-scale pack-animal recovery estimate: "
+        "production.repair_pack_animal_* parameters (low confidence)."
     ),
 }
 
@@ -359,8 +444,22 @@ class EquipmentService:
                         minute: int, goal_id: int | None = None,
                         operation_id: int | None = None,
                         process_id: str = "",
-                        unit_index: int | None = None) -> dict | None:
-        """Apply wear to one operational unit; break it below critical condition."""
+                        unit_index: int | None = None,
+                        stress_factor: float | None = None,
+                        load_mass_kg: float | None = None,
+                        capacity_kg: float | None = None,
+                        terrain_factor: float | None = None,
+                        empty_fraction: float | None = None
+                        ) -> dict | None:
+        """Apply wear to one operational unit; break it below critical condition.
+
+        Wear is condition points = registered base wear * stress multiplier.
+        For loaded vehicle trips the multiplier combines a linear load-damage
+        fraction (empty..rated capacity) with the route terrain factor; plain
+        production uses keep stress 1.0 and the registered base wear.
+        """
+        source_resource = str(resource_type or "")
+        resource_type = resolve_tracked_resource(resource_type, process_id)
         if not is_tracked_equipment(resource_type):
             return None
         rows = await self._rows(controller_agent_id, resource_type)
@@ -412,11 +511,70 @@ class EquipmentService:
                 "units_total": len(rows),
                 "units_operational": len(usable),
             }
-        wear = equipment_wear_points(resource_type)
+        base_wear = equipment_wear_points(resource_type)
+        load_ratio = None
+        stress = 1.0
+        if stress_factor is not None:
+            stress *= max(0.05, float(stress_factor))
+        if load_mass_kg is not None and capacity_kg is not None:
+            load_mult, load_ratio = load_stress_factor(
+                load_mass_kg, capacity_kg, empty_fraction
+            )
+            stress *= load_mult
+        if terrain_factor is not None:
+            stress *= max(0.05, float(terrain_factor))
+        wear = round(base_wear * max(0.05, stress), 6)
         after = max(0.0, before - wear)
         state.condition = after
         state.use_count = int(state.use_count or 0) + 1
         state.last_used_minute = int(minute)
+        extra = dict(state.extra_data or {})
+        stats = dict(extra.get("wear_stats") or {})
+        stats["uses"] = int(stats.get("uses") or 0) + 1
+        stats["base_wear_points_total"] = round(
+            float(stats.get("base_wear_points_total") or 0.0) + base_wear, 6
+        )
+        stats["effective_wear_points_total"] = round(
+            float(stats.get("effective_wear_points_total") or 0.0) + wear, 6
+        )
+        stats["condition_lost_total"] = round(
+            float(stats.get("condition_lost_total") or 0.0)
+            + max(0.0, before - after), 6
+        )
+        stats["stress_sum"] = round(
+            float(stats.get("stress_sum") or 0.0) + stress, 6
+        )
+        if load_ratio is not None:
+            stats["load_trips"] = int(stats.get("load_trips") or 0) + 1
+            stats["load_mass_kg_total"] = round(
+                float(stats.get("load_mass_kg_total") or 0.0)
+                + float(load_mass_kg or 0.0), 6
+            )
+            stats["capacity_kg_total"] = round(
+                float(stats.get("capacity_kg_total") or 0.0)
+                + float(capacity_kg or 0.0), 6
+            )
+        if terrain_factor is not None:
+            stats["terrain_trips"] = int(stats.get("terrain_trips") or 0) + 1
+            stats["terrain_factor_sum"] = round(
+                float(stats.get("terrain_factor_sum") or 0.0)
+                + float(terrain_factor), 6
+            )
+        extra["wear_stats"] = stats
+        extra["last_use_context"] = {
+            "minute": int(minute),
+            "process_id": process_id,
+            "base_wear_points": round(base_wear, 6),
+            "stress_factor": round(stress, 6),
+            "effective_wear_points": wear,
+            "load_ratio": load_ratio,
+            "load_mass_kg": load_mass_kg,
+            "capacity_kg": capacity_kg,
+            "terrain_factor": terrain_factor,
+            "source_resource": source_resource,
+        }
+        state.extra_data = extra
+        flag_modified(state, "extra_data")
         broke = after <= critical
         if broke:
             state.status = "broken"
@@ -463,6 +621,12 @@ class EquipmentService:
             "condition_before": round(before, 3),
             "condition_after": round(after, 3),
             "wear": round(wear, 3),
+            "base_wear": round(base_wear, 3),
+            "stress_factor": round(stress, 6),
+            "load_ratio": load_ratio,
+            "terrain_factor": round(float(terrain_factor), 6)
+            if terrain_factor is not None else None,
+            "source_resource": source_resource,
             "status": state.status,
             "broken": broke,
             "already_broken": False,
@@ -471,6 +635,152 @@ class EquipmentService:
                 1 for row in rows
                 if row.status != "broken"
                 and float(row.condition or 0.0) > critical
+            ),
+        }
+
+    async def reliability_report(self, controller_agent_id: int | None = None
+                                 ) -> dict:
+        """Reference-vs-observed reliability calibration report.
+
+        Reference use-life is derived from the registered wear point per use
+        and critical threshold; observed values come only from real recorded
+        equipment use/failure/repair stats. No external failure curve is
+        claimed, and insufficient data is reported as such.
+        """
+        critical = float(param("production.equipment_critical_condition"))
+        reference: dict[str, dict] = {}
+        for resource in TRACKED_EQUIPMENT:
+            base = equipment_wear_points(resource)
+            uses_to_critical = (
+                round((100.0 - critical) / base, 3) if base > 0 else None
+            )
+            reference[resource] = {
+                "wear_class": EQUIPMENT_WEAR_SPECS.get(resource),
+                "wear_points_per_use": round(base, 6),
+                "critical_condition": critical,
+                "reference_uses_to_critical": uses_to_critical,
+                "reference_failure_rate_per_100_uses": (
+                    round(100.0 / uses_to_critical, 4)
+                    if uses_to_critical else None
+                ),
+            }
+        query = select(EquipmentState).order_by(
+            EquipmentState.resource_type, EquipmentState.controller_agent_id,
+            EquipmentState.unit_index, EquipmentState.id,
+        )
+        if controller_agent_id is not None:
+            query = query.where(
+                EquipmentState.controller_agent_id == int(controller_agent_id)
+            )
+        rows = list((await self.session.execute(query)).scalars().all())
+        grouped: dict[str, list[EquipmentState]] = {}
+        for row in rows:
+            grouped.setdefault(str(row.resource_type), []).append(row)
+        min_uses = float(param("equipment.calibration_min_uses"))
+        min_failures = float(param("equipment.calibration_min_failures"))
+        tolerance = float(param("equipment.calibration_tolerance_fraction"))
+        observed: dict[str, dict] = {}
+        for resource in sorted(grouped):
+            units = grouped[resource]
+            uses = sum(int(u.use_count or 0) for u in units)
+            failures = sum(int(u.failure_count or 0) for u in units)
+            repairs = sum(int(u.repair_count or 0) for u in units)
+            condition_lost = 0.0
+            stress_sum = 0.0
+            recorded_uses = 0
+            load_trips = 0
+            load_mass = 0.0
+            terrain_trips = 0
+            terrain_sum = 0.0
+            for unit in units:
+                stats = (unit.extra_data or {}).get("wear_stats") or {}
+                condition_lost += float(stats.get("condition_lost_total") or 0.0)
+                stress_sum += float(stats.get("stress_sum") or 0.0)
+                recorded_uses += int(stats.get("uses") or 0)
+                load_trips += int(stats.get("load_trips") or 0)
+                load_mass += float(stats.get("load_mass_kg_total") or 0.0)
+                terrain_trips += int(stats.get("terrain_trips") or 0)
+                terrain_sum += float(stats.get("terrain_factor_sum") or 0.0)
+            base = float(reference.get(resource, {}).get(
+                "wear_points_per_use", equipment_wear_points(resource)
+            ))
+            mean_stress = (stress_sum / recorded_uses
+                           if recorded_uses > 0 else None)
+            normalized_wear = None
+            ratio = None
+            if recorded_uses > 0 and mean_stress and mean_stress > 0:
+                normalized_wear = condition_lost / recorded_uses / mean_stress
+                if base > 0:
+                    ratio = normalized_wear / base
+            if uses < min_uses or failures < min_failures:
+                status = "insufficient_data"
+            elif ratio is None:
+                status = "no_wear_detail"
+            elif abs(ratio - 1.0) <= tolerance:
+                status = "consistent_with_reference"
+            else:
+                status = "diverges_from_reference"
+            observed[resource] = {
+                "units": len(units),
+                "units_operational": sum(
+                    1 for u in units if u.status != "broken"
+                ),
+                "units_broken": sum(1 for u in units if u.status == "broken"),
+                "uses": uses,
+                "recorded_uses": recorded_uses,
+                "failures": failures,
+                "repairs": repairs,
+                "failures_per_100_uses": (
+                    round(100.0 * failures / uses, 4) if uses else 0.0
+                ),
+                "mean_uses_per_failure": (
+                    round(uses / failures, 3) if failures else None
+                ),
+                "recorded_condition_lost": round(condition_lost, 4),
+                "mean_stress_factor": (
+                    round(mean_stress, 6) if mean_stress is not None else None
+                ),
+                "observed_normalized_wear_per_use": (
+                    round(normalized_wear, 6)
+                    if normalized_wear is not None else None
+                ),
+                "reference_wear_per_use": round(base, 6),
+                "calibration_ratio": (
+                    round(ratio, 6) if ratio is not None else None
+                ),
+                "load_trips": load_trips,
+                "mean_load_mass_kg": (
+                    round(load_mass / load_trips, 3) if load_trips else None
+                ),
+                "mean_terrain_factor": (
+                    round(terrain_sum / terrain_trips, 6)
+                    if terrain_trips else None
+                ),
+                "calibration_status": status,
+                "basis": (
+                    "observed condition loss normalized by recorded stress "
+                    "multiplier vs registered base wear points/use"
+                ),
+            }
+        status_counts: dict[str, int] = {}
+        for row in observed.values():
+            key = row["calibration_status"]
+            status_counts[key] = status_counts.get(key, 0) + 1
+        return {
+            "controller_agent_id": controller_agent_id,
+            "reference": reference,
+            "observed": observed,
+            "status_counts": dict(sorted(status_counts.items())),
+            "thresholds": {
+                "min_uses": min_uses,
+                "min_failures": min_failures,
+                "tolerance_fraction": tolerance,
+            },
+            "note": (
+                "Reference lives are derived from registered low-confidence "
+                "wear parameters; observed rates are computed from real "
+                "per-unit use/failure records. Insufficient data is reported "
+                "explicitly rather than fitted as a validated curve."
             ),
         }
 

@@ -237,6 +237,8 @@ class WorldService:
                     )
                     created["humans"] += 1
 
+        from app.services.culture_service import CultureService
+        await CultureService(self.session).seed_all(state.world_minute)
         await personal_goals.ensure_all(commit=False)
         state.updated_at = datetime.utcnow()
         await self.session.commit()
@@ -377,6 +379,8 @@ class WorldService:
         self.session.add(human)
         await self.session.flush()
         existing_names.add(human.name)
+        from app.services.culture_service import CultureService
+        await CultureService(self.session).ensure_initial_traits(human, minute)
 
         provisioned: dict[str, float] = {}
         if provision and region is not None:
@@ -517,6 +521,7 @@ class WorldService:
 
         # Automatic routine resolution (no LLM): sleep, eating, foraging, hunting, health.
         routine = await RoutineService(self.session).simulate(start_minute, end_minute)
+        information_observed: list[dict] = []
         if routine["steps"]:
             self.session.add(EventLog(
                 event_type="routine_simulation",
@@ -530,6 +535,10 @@ class WorldService:
                     "arrivals": routine.get("arrivals", []),
                 },
             ))
+            from app.services.information_service import InformationService
+            information_observed = await InformationService(
+                self.session
+            ).auto_observe(end_minute)
 
         contract_svc = ContractService(self.session)
         overdue_loans = await contract_svc.process_due_loans(end_minute)
@@ -571,6 +580,7 @@ class WorldService:
             "state": state,
             "events_created": created_events,
             "routine": routine,
+            "information_observed": information_observed,
             "overdue_loans": overdue_loans,
             "defaulted_loans": defaulted_loans,
             "demography": demography,
@@ -789,6 +799,8 @@ class WorldService:
                 "alive": h.alive, "health": h.health,
                 "hunger": h.hunger, "energy": h.energy,
                 "skills": h.skills or {},
+                "profession": h.profession or "",
+                "practice": h.practice or {},
                 "strategic_plan": h.strategic_plan or {},
                 "schedule": h.schedule or [],
                 "next_wake_minute": h.next_wake_minute,

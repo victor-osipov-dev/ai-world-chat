@@ -231,10 +231,11 @@ def test_industrial_machinery_and_steel_hand_tools_are_tracked_units(tmp_path):
         try:
             expected = set(INDUSTRIAL_EQUIPMENT_SPECS) | {
                 "forge_hearth", "bloomery_furnace", "steel_saw",
-                "stone_axe", "hand_cart",
+                "stone_axe", "hand_cart", "cobble_hammer", "stone_anvil",
+                "pack_animal",
             }
             assert set(TRACKED_EQUIPMENT) == expected
-            assert len(TRACKED_EQUIPMENT) == 20
+            assert len(TRACKED_EQUIPMENT) == 23
             for resource in sorted(expected):
                 assert is_tracked_equipment(resource), resource
                 recipe = repair_recipe(resource)

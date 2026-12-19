@@ -216,6 +216,13 @@ class RoutineService:
         consumed: dict[str, float] = defaultdict(float)
         deaths: list[dict] = []
         steps = 0
+        practice_minutes: dict[int, dict[str, float]] = defaultdict(
+            lambda: defaultdict(float)
+        )
+        social_minutes: dict[int, float] = defaultdict(float)
+        activity_minutes: dict[int, dict[str, float]] = defaultdict(
+            lambda: defaultdict(float)
+        )
 
         minute = start_minute
         b_idx = 0
@@ -263,6 +270,9 @@ class RoutineService:
                     deposits_by_region.get(route_region_id if traveling else (human.region_id or -1), []),
                     deposit_accounts, human_accounts, gathered, consumed, deaths,
                     traveling=traveling, activity_override=forced_activity,
+                    practice_minutes=practice_minutes,
+                    social_minutes=social_minutes,
+                    activity_minutes=activity_minutes,
                 )
             minute += step
             steps += 1
@@ -277,12 +287,59 @@ class RoutineService:
                 arrivals.append(await travel.complete_journey(journey, human, to_region, journey.arrive_minute))
                 active_journeys.pop(human_id, None)
 
+        # Stage 32: convert accumulated routine practice into emergent
+        # professions/traits and let co-present people exchange culture during
+        # social time. This never touches resource balances.
+        culture_summary: dict = {"practice_records": 0, "learned": {}}
+        if practice_minutes:
+            try:
+                from app.services.culture_service import CultureService
+                culture = CultureService(self.session)
+                for human_id in sorted(practice_minutes):
+                    for key in sorted(practice_minutes[human_id]):
+                        minutes = float(practice_minutes[human_id][key])
+                        if minutes <= 0:
+                            continue
+                        await culture.record_practice(
+                            human_id, key, minutes, end_minute,
+                        )
+                        culture_summary["practice_records"] += 1
+                social_groups: dict[int, list[int]] = defaultdict(list)
+                for human in humans:
+                    if not human.alive or human.region_id is None:
+                        continue
+                    if social_minutes.get(human.id, 0.0) > 0:
+                        social_groups[int(human.region_id)].append(human.id)
+                learned_by: dict = {}
+                for region_id in sorted(social_groups):
+                    learned = await culture.social_learning_group(
+                        region_id, social_groups[region_id], social_minutes,
+                        end_minute,
+                    )
+                    for human_id, rows in (learned.get("learned") or {}).items():
+                        learned_by.setdefault(str(human_id), []).extend(rows)
+                culture_summary["learned"] = learned_by
+                await self.session.flush()
+            except Exception:
+                import logging
+                logging.getLogger(__name__).warning(
+                    "routine culture update failed", exc_info=True
+                )
+
         return {
             "steps": steps,
             "gathered": {k: round(v, 4) for k, v in gathered.items()},
             "consumed": {k: round(v, 4) for k, v in consumed.items()},
             "deaths": deaths,
             "arrivals": arrivals,
+            "culture": culture_summary,
+            "activity_minutes": {
+                str(hid): {
+                    str(k): round(float(v), 3)
+                    for k, v in sorted(keys.items())
+                }
+                for hid, keys in sorted(activity_minutes.items())
+            },
         }
 
     async def _step_human(self, human: Human, hour: float, dt: float, minute: int,
@@ -290,9 +347,28 @@ class RoutineService:
                           deposit_accounts: dict, human_accounts: dict,
                           gathered: dict, consumed: dict, deaths: list,
                           traveling: bool = False,
-                          activity_override: str | None = None) -> None:
+                          activity_override: str | None = None,
+                          practice_minutes: dict | None = None,
+                          social_minutes: dict | None = None,
+                          activity_minutes: dict | None = None) -> None:
         activity = activity_override or activity_at(human.schedule, hour)
         skills = human.skills or {}
+        minutes = dt * 60.0
+        if activity_minutes is not None:
+            if activity == "crafting" and activity_override is not None:
+                activity_minutes[human.id]["production_work"] += minutes
+            else:
+                activity_minutes[human.id][activity] += minutes
+        # Routine practice is only counted for actual non-travel activity and
+        # excludes forced production blocks (production records those itself).
+        if practice_minutes is not None and not traveling:
+            is_forced_work = activity == "crafting" and activity_override is not None
+            if not is_forced_work and activity in (
+                "foraging", "hunting", "social", "crafting"
+            ):
+                practice_minutes[human.id][activity] += minutes
+                if activity == "social" and social_minutes is not None:
+                    social_minutes[human.id] += minutes
 
         human.energy = _clamp(
             _value(human.energy, 100.0) + energy_delta_per_hour(activity) * dt

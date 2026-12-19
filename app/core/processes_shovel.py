@@ -96,6 +96,9 @@ ROLL_SCRAP = round(ROLL_CRUDE_INPUT - 1.0, 6)
 
 COAL_PER_COKE = round(1.0 / COKE_YIELD, 6)
 COKE_BYPRODUCT = round(COAL_PER_COKE - 1.0, 6)
+COKE_OVEN_GAS = round(float(param("production.coke_oven_gas_kg_per_coke_kg")), 6)
+COAL_TAR = round(float(param("production.coal_tar_kg_per_coke_kg")), 6)
+COKE_BREEZE = round(COKE_BYPRODUCT - COKE_OVEN_GAS - COAL_TAR, 6)
 
 BLOOMERY_CONC = float(param("production.bloomery_concentrate_kg_per_bloom_kg"))
 BLOOMERY_CHAR = float(param("production.bloomery_charcoal_kg_per_bloom_kg"))
@@ -114,6 +117,8 @@ BOF_O2 = float(param("production.bof_oxygen_kg_per_steel_kg"))
 BOF_LIME = float(param("production.bof_lime_kg_per_steel_kg"))
 BOF_STEEL = float(param("production.bof_steel_kg_per_batch"))
 BOF_SLAG = float(param("production.bof_slag_kg_per_batch"))
+BOF_OFFGAS_CO = float(param("production.bof_offgas_co_kg_per_batch"))
+BOF_OFFGAS_CO2 = float(param("production.bof_offgas_co2_kg_per_batch"))
 
 SHOVEL_MASS = round(
     BLADE_MASS + BLADE_OIL + HANDLE_MASS + HANDLE_OIL + RIVET_MASS, 6
@@ -1156,7 +1161,11 @@ SHOVEL_PROCESSES: tuple[ProcessDefinition, ...] = (
         inputs=(Flow("coal", COAL_PER_COKE, "kg", mass_kg=COAL_PER_COKE),),
         outputs=(
             Flow("coke", 1.0, "kg", mass_kg=1.0, role="output"),
-            Flow("coke_byproducts", COKE_BYPRODUCT, "kg", mass_kg=COKE_BYPRODUCT,
+            Flow("coke_oven_gas", COKE_OVEN_GAS, "kg", mass_kg=COKE_OVEN_GAS,
+                 role="byproduct"),
+            Flow("coal_tar", COAL_TAR, "kg", mass_kg=COAL_TAR,
+                 role="byproduct"),
+            Flow("coke_breeze", COKE_BREEZE, "kg", mass_kg=COKE_BREEZE,
                  role="byproduct"),
         ),
         equipment=(RequirementSlot(
@@ -1190,15 +1199,24 @@ SHOVEL_PROCESSES: tuple[ProcessDefinition, ...] = (
             ),
         ),
         constraints={"temperature_range_c": "950-1100", "coke_yield_fraction": COKE_YIELD,
-                     "coking_cycle_hours": float(param("production.coke_oven_elapsed_hours"))},
+                     "coking_cycle_hours": float(param("production.coke_oven_elapsed_hours")),
+                     "coke_oven_gas_kg": COKE_OVEN_GAS, "coal_tar_kg": COAL_TAR,
+                     "coke_breeze_kg": COKE_BREEZE},
         applicability="Industrial by-product coke oven route (BF-BOF steelmaking).",
-        limits=("Coke-oven gas/tar composition is simplified to one byproduct flow.",),
-        controls=("Coke yield mass balance and visual quality check.",),
-        sources=("worldsteel cokemaking data: coke yield ~65-75%; user specification.",
-                 "app/core/parameters.py production.coking_yield_fraction and coke oven times."),
+        limits=("Coke-oven gas is a lumped fuel-gas mass (CO/H2/CH4 mixture LHV not "
+                "yet split); coal tar and coke breeze close the coal mass balance; "
+                "fractions are low-confidence estimates.",),
+        controls=("Coke + coke_oven_gas + coal_tar + coke_breeze = coal input; "
+                  "coke quality check.",),
+        sources=("worldsteel cokemaking data: coke yield ~65-75%, by-product gas/tar "
+                 "fractions; user specification.",
+                 "app/core/parameters.py production.coking_yield_fraction, "
+                 "coke_oven_gas_kg_per_coke_kg, coal_tar_kg_per_coke_kg."),
         confidence="low", tech_level=4, verified=True,
         skill={"toolmaking": float(param("production.min_toolmaking_skill"))},
         physical_parameters=("production.coking_yield_fraction",
+                             "production.coke_oven_gas_kg_per_coke_kg",
+                             "production.coal_tar_kg_per_coke_kg",
                              "production.coke_oven_elapsed_hours",
                              "production.coke_oven_labor_hours"),
     ),
@@ -1348,6 +1366,10 @@ SHOVEL_PROCESSES: tuple[ProcessDefinition, ...] = (
         outputs=(
             Flow("crude_steel", BOF_STEEL, "kg", mass_kg=BOF_STEEL, role="output"),
             Flow("bof_slag", BOF_SLAG, "kg", mass_kg=BOF_SLAG, role="byproduct"),
+            Flow("bof_offgas_co", BOF_OFFGAS_CO, "kg", mass_kg=BOF_OFFGAS_CO,
+                 role="byproduct"),
+            Flow("bof_offgas_co2", BOF_OFFGAS_CO2, "kg", mass_kg=BOF_OFFGAS_CO2,
+                 role="byproduct"),
         ),
         equipment=(RequirementSlot(
             slot="bof_converter",
@@ -1385,25 +1407,37 @@ SHOVEL_PROCESSES: tuple[ProcessDefinition, ...] = (
             "pig_iron_per_steel_batch": BOF_PIG, "oxygen_kg": BOF_O2,
             "lime_kg": BOF_LIME, "steel_output_kg": BOF_STEEL,
             "slag_kg": BOF_SLAG,
+            "offgas_co_kg": BOF_OFFGAS_CO, "offgas_co2_kg": BOF_OFFGAS_CO2,
+            "offgas_total_kg": round(BOF_OFFGAS_CO + BOF_OFFGAS_CO2, 6),
         },
         applicability="Industrial BF-BOF route; oxygen supply comes from the air-separation plant.",
-        limits=("No scrap coolant stream is modelled: pig iron is the complete metallic charge.",
+        limits=("No scrap coolant stream is modelled: pig iron is the complete metallic charge "
+                "at 0.90 kg per 1.0 kg charge; slag (0.06 kg) and off-gas CO/CO2 (0.09 kg) "
+                "are explicit outputs of the 0.85 kg crude-steel yield.",
+                "Off-gas CO/CO2 split is a low-confidence simplification of BOF decarburization; "
+                "sensible heat and N2/Ar traces are not in the gas mass.",
                 "Oxygen comes from separate_air through a built industrial_oxygen_plant; BOF converter "
                 "is a community-workshop prototype built via build_bof_converter."),
-        controls=("Charge/output mass balance; steel sampled for carbon content.",
+        controls=("Charge/output mass balance (1.0 kg input = steel + slag + CO + CO2); "
+                  "steel sampled for carbon content.",
                   "BOF converter must be produced equipment."),
-        sources=("Basic oxygen steelmaking practice (oxygen ~50-60 m3/t steel; lime ~20 kg/t); "
-                 "worldsteel data (simulation-scale estimates).",
-                 "app/core/parameters.py production.bof_* values."),
+        sources=("Basic oxygen steelmaking practice (oxygen ~50-60 m3/t steel; lime ~20 kg/t, "
+                 "BOF slag ~60 kg/t, off-gas CO/CO2); worldsteel data (simulation-scale estimates).",
+                 "app/core/parameters.py production.bof_* values and thermo.pig_iron_carbon_fraction / crude_steel_carbon_fraction."),
         confidence="low", tech_level=4, verified=True,
         skill={"toolmaking": float(param("production.assembly_min_toolmaking_skill"))},
         physical_parameters=(
             "production.bof_pig_iron_kg_per_steel_kg",
             "production.bof_oxygen_kg_per_steel_kg",
             "production.bof_lime_kg_per_steel_kg",
-            "production.bof_steel_kg_per_batch", "production.bof_slag_kg_per_batch",
+            "production.bof_steel_kg_per_batch",
+            "production.bof_slag_kg_per_batch",
+            "production.bof_offgas_co_kg_per_batch",
+            "production.bof_offgas_co2_kg_per_batch",
             "production.bof_temp_c", "production.bof_elapsed_hours",
             "production.bof_labor_hours",
+            "thermo.pig_iron_carbon_fraction",
+            "thermo.crude_steel_carbon_fraction",
         ),
     ),
     ProcessDefinition(

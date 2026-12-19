@@ -737,6 +737,8 @@
                     </select>
                     <button onclick="ackControllerEvents()" style="font-size:10px;padding:2px 6px">Ack pending</button>
                 </div>
+                <div id="world-event-stream-status" style="font-size:10px;color:#888;margin-bottom:2px">journal: polling</div>
+                <div id="world-event-queue-summary" style="font-size:10px;color:#94a3b8;margin-bottom:3px"></div>
                 <div id="world-event-journal" style="font-size:10px;color:#aaa;line-height:1.45;max-height:140px;overflow:auto">Loading...</div>
                 <div class="info-label" style="margin-top:8px">Loans &amp; trades</div>
                 <div id="world-agreements" style="font-size:10px;color:#aaa;line-height:1.5"></div>
@@ -1126,6 +1128,9 @@
         let logsTab = 'events';
         let logsData = [];
         let lastLogsKey = '';
+        let eventStream = null;
+        let eventStreamAgent = null;
+        let lastEventQueueSignature = '';
         let reasoningData = [];
         let lastReasoningKey = '';
         let logPage = 0;
@@ -1971,6 +1976,61 @@
                 document.getElementById('world-personal-goals').textContent = 'Personal goals unavailable';
             }
         }
+        function eventQueueSignature(q) {
+            const s = (q && q.summary) || {};
+            return JSON.stringify([
+                s.pending_total || 0, s.group_count || 0,
+                s.latest_minute === undefined ? null : s.latest_minute,
+                s.duplicates_collapsed || 0,
+            ]);
+        }
+
+        function renderEventQueueSummary(q) {
+            const s = (q && q.summary) || {};
+            const priorities = Object.entries(s.priority_groups || {})
+                .map(([label, bucket]) => `${label}:${bucket.groups}g/${bucket.events}e`)
+                .join(', ');
+            const entities = Object.entries(s.by_entity_kind || {})
+                .map(([kind, count]) => `${kind}=${count}`).join(', ');
+            const box = document.getElementById('world-event-queue-summary');
+            if (box) {
+                box.innerHTML = `Grouped queue: pending ${s.pending_total || 0} in ` +
+                    `${s.group_count || 0} group(s), duplicates collapsed ` +
+                    `${s.duplicates_collapsed || 0}` +
+                    (priorities ? ` | ${escapeHtml(priorities)}` : '') +
+                    (entities ? ` | ${escapeHtml(entities)}` : '');
+            }
+        }
+
+        function openEventStream(agentId) {
+            if (eventStream) { eventStream.close(); eventStream = null; }
+            eventStreamAgent = agentId || null;
+            const status = document.getElementById('world-event-stream-status');
+            if (!agentId || typeof EventSource === 'undefined') {
+                if (status) status.textContent = 'journal: polling (SSE unavailable)';
+                return;
+            }
+            eventStream = new EventSource(
+                '/api/world/events/stream?controller_agent_id=' +
+                encodeURIComponent(agentId) + '&interval=2&limit=12'
+            );
+            eventStream.onmessage = (ev) => {
+                try {
+                    const queue = JSON.parse(ev.data);
+                    renderEventQueueSummary(queue);
+                    if (status) status.textContent = 'queue: SSE push active';
+                    const sig = eventQueueSignature(queue);
+                    if (sig !== lastEventQueueSignature) {
+                        lastEventQueueSignature = sig;
+                        loadEventJournal();
+                    }
+                } catch (e) { /* ignore malformed SSE frame */ }
+            };
+            eventStream.onerror = () => {
+                if (status) status.textContent = 'queue: SSE reconnecting (polling fallback)';
+            };
+        }
+
         async function loadEventJournal() {
             try {
                 const agentSel = document.getElementById('world-journal-agent');
@@ -1985,17 +2045,37 @@
                 const s = data.summary || {};
                 const types = Object.entries(s.pending_by_type || {})
                     .map(([k, v]) => `${k}=${v}`).join(', ');
+                const priorities = Object.entries(s.pending_by_priority || {})
+                    .map(([k, v]) => `${k}=${v}`).join(', ');
                 const head = `<div style="color:#94a3b8">` +
                     `${escapeHtml(data.controller_name || 'All controllers')}: ` +
                     `pending ${s.pending_count ?? 0} | processed ${s.processed_count ?? 0}` +
-                    (types ? ` | ${escapeHtml(types)}` : '') + `</div>`;
+                    (types ? ` | ${escapeHtml(types)}` : '') +
+                    (priorities ? ` | priority ${escapeHtml(priorities)}` : '') + `</div>`;
                 const rows = (data.events || []).map(e => {
-                    const color = e.processed ? '#777' : '#facc15';
+                    const color = e.processed ? '#777' : (e.priority >= 90 ? '#f87171' : '#facc15');
                     const flag = e.processed ? '[processed]' : '[pending]';
-                    return `<div style="margin-bottom:2px;color:${color}">#${e.id} ` +
-                        `${escapeHtml(e.summary || '')} <span style="color:#666">${flag}</span></div>`;
+                    const pr = e.priority ? `P${e.priority} ` : '';
+                    const dedup = e.dedup_key ? ` · ${escapeHtml(e.dedup_key)}` : '';
+                    return `<div style="margin-bottom:2px;color:${color}">#${e.id} ${pr}` +
+                        `${escapeHtml(e.summary || '')}${dedup} ` +
+                        `<span style="color:#666">${flag}</span></div>`;
                 }).join('');
                 box.innerHTML = head + (rows || '<div style="color:#666">No events.</div>');
+                if (agentSel && agentSel.value) {
+                    const qParams = new URLSearchParams({
+                        controller_agent_id: agentSel.value, limit: '12'
+                    });
+                    const qRes = await fetch('/api/world/events/queue?' + qParams.toString());
+                    if (qRes.ok) {
+                        const queue = await qRes.json();
+                        lastEventQueueSignature = eventQueueSignature(queue);
+                        renderEventQueueSummary(queue);
+                    }
+                    if (eventStreamAgent !== agentSel.value) {
+                        openEventStream(agentSel.value);
+                    }
+                }
             } catch (e) {
                 const box = document.getElementById('world-event-journal');
                 if (box) box.textContent = 'Event journal unavailable';

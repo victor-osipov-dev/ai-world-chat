@@ -645,12 +645,14 @@ IMPORTANT RULES:
             personal_goals_block = await self._personal_goals_block(agent)
             market_block = await self._market_block()
             production_block = await self._production_events_block(agent, world_minute)
+            culture_block = await self._culture_information_block(agent.id)
             lines = [
                 f"Simulation time: {time_info['label']} (world_minute {world_minute}).",
                 "Origin of humanity: Omo Kibish, Lower Omo Valley, Ethiopia (5.35N, 35.80E).",
                 personal_goals_block,
                 market_block,
                 production_block,
+                culture_block,
                 "You make STRATEGIC decisions only. Do not describe routine micro-actions step by step: the simulation resolves movement, sleep, eating and foraging automatically from the plans and schedules below.",
             ]
             if not humans:
@@ -677,6 +679,7 @@ IMPORTANT RULES:
                     lines.append(
                         f"- {h.name} ({h.age_years:.0f}y {h.sex}) at {where}{journey_text}: "
                         f"health {h.health:.0f}, hunger {h.hunger:.0f}, energy {h.energy:.0f}; "
+                        f"profession: {h.profession or 'unassigned'}; "
                         f"inventory: {inv_text}; skills: {skills or 'none'}; "
                         f"schedule: {sched}; plan: {plan or 'none'}"
                     )
@@ -698,49 +701,121 @@ IMPORTANT RULES:
         from app.services.event_journal_service import format_world_event
         return format_world_event(event)
 
+    async def _culture_information_block(self, agent_id: int) -> str:
+        """Compact prompt block for emergent culture/professions and in-world
+        observations, rumors, research and local libraries."""
+        try:
+            from app.models.models import Human, Region
+            from app.services.culture_service import CultureService
+            from app.services.information_service import InformationService
+
+            culture = CultureService(self.session)
+            information = InformationService(self.session)
+            metrics = await culture.metrics(agent_id)
+            humans = list((await self.session.execute(
+                select(Human).where(
+                    Human.controller_agent_id == int(agent_id),
+                    Human.alive == True,  # noqa: E712
+                ).order_by(Human.id)
+            )).scalars().all())
+            region_ids = sorted({
+                int(h.region_id) for h in humans if h.region_id is not None
+            })
+            regions = {}
+            if region_ids:
+                regions = {
+                    int(r.id): r for r in (await self.session.execute(
+                        select(Region).where(Region.id.in_(region_ids))
+                    )).scalars().all()
+                }
+            lines = ["--- EMERGENT CULTURE AND IN-WORLD KNOWLEDGE ---"]
+            professions = metrics.get("professions") or {}
+            if professions:
+                lines.append(
+                    "Professions among your people (emerge from practice): "
+                    + ", ".join(f"{k}={v}" for k, v in professions.items())
+                )
+            trait_parts = []
+            for category, items in (metrics.get("traits") or {}).items():
+                top = sorted(
+                    items,
+                    key=lambda item: (-int(item.get("carriers", 0)),
+                                      str(item.get("name", ""))),
+                )[:3]
+                trait_parts.append(
+                    f"{category}: " + ", ".join(
+                        f"{item['name']} ({item['carriers']} carriers, "
+                        f"avg {item['avg_strength']})"
+                        for item in top
+                    )
+                )
+            if trait_parts:
+                lines.append("Cultural traits: " + "; ".join(trait_parts))
+            recent = await information.list_records(
+                controller_agent_id=agent_id, limit=5
+            )
+            if recent:
+                lines.append(
+                    "Recent in-world records (observations are state readings; "
+                    "rumors are testimony with confidence below 1):"
+                )
+                for row in recent:
+                    kind = row["kind"]
+                    conf = row["confidence"]
+                    region = regions.get(row.get("region_id"))
+                    where = f" at {region.name}" if region else ""
+                    lines.append(
+                        f"- [#{row['id']} {kind} c={conf}{where}] "
+                        f"{row.get('title') or row['topic']}"
+                    )
+            libraries: list[dict] = []
+            for rid in region_ids:
+                libraries.extend(
+                    await information.list_libraries(region_id=rid)
+                )
+            if libraries:
+                lines.append(
+                    "Local libraries: " + "; ".join(
+                        f"#{lib['id']} {lib['name']} "
+                        f"({lib['record_count']} archived record(s), region "
+                        f"#{lib['region_id']})"
+                        for lib in libraries[:5]
+                    )
+                )
+            lines.append(
+                "Use only in-world records as evidence. Rumors preserve an "
+                "origin record with decaying confidence; research may aggregate "
+                "accessible records but never invents measurements."
+            )
+            return "\n".join(lines)
+        except Exception as e:
+            logger.warning("culture/information block failed: %s", e)
+            return "--- EMERGENT CULTURE AND IN-WORLD KNOWLEDGE ---\nUnavailable."
+
     async def _production_events_block(self, agent: Agent,
                                        world_minute: int) -> str:
         try:
-            from sqlalchemy import func
             from app.models.models import WorldEvent, ProductionGoal
             from app.services.equipment_service import EquipmentService
+            from app.services.event_journal_service import EventJournalService
 
             minute = int(world_minute)
-            pending_conditions = (
-                WorldEvent.target_agent_id == agent.id,
-                WorldEvent.processed == False,  # noqa: E712
-                WorldEvent.sim_minute <= minute,
-            )
-            pending_total = int((await self.session.execute(
-                select(func.count(WorldEvent.id)).where(*pending_conditions)
-            )).scalar_one() or 0)
             pending_limit = 12
-            pending = list((await self.session.execute(
-                select(WorldEvent).where(*pending_conditions)
-                .order_by(WorldEvent.sim_minute.desc(), WorldEvent.id.desc())
-                .limit(pending_limit)
-            )).scalars().all())
-            pending_omitted = max(0, pending_total - len(pending))
-            pending_bounds = (await self.session.execute(
-                select(func.min(WorldEvent.sim_minute), func.max(WorldEvent.sim_minute))
-                .where(*pending_conditions)
-            )).one()
-            pending_type_rows = list((await self.session.execute(
-                select(WorldEvent.event_type, func.count(WorldEvent.id))
-                .where(*pending_conditions)
-                .group_by(WorldEvent.event_type)
-                .order_by(func.count(WorldEvent.id).desc(), WorldEvent.event_type)
-            )).all()) if pending_omitted > 0 else []
-            omitted_by_type: dict[str, int] = {
-                str(event_type): int(count) for event_type, count in pending_type_rows
-            }
-            if pending_omitted > 0:
-                for shown in pending:
-                    key = str(shown.event_type)
-                    if key in omitted_by_type:
-                        omitted_by_type[key] -= 1
-                        if omitted_by_type[key] <= 0:
-                            del omitted_by_type[key]
+            queue_data = await EventJournalService(self.session).pending_queue(
+                agent.id, minute=minute, limit=pending_limit
+            )
+            pending_groups = queue_data["groups"]
+            queue_summary = queue_data["summary"]
+            pending_total = int(queue_summary["pending_total"])
+            group_count = int(queue_summary["group_count"])
+            omitted_groups = int(queue_summary["omitted_groups"])
+            omitted_events = int(queue_summary["omitted_events"])
+            duplicates = int(queue_summary["duplicates_collapsed"])
+            legacy_compact = (
+                group_count == pending_total
+                and pending_total <= pending_limit
+                and duplicates == 0
+            )
             recent = list((await self.session.execute(
                 select(WorldEvent).where(
                     WorldEvent.target_agent_id == agent.id,
@@ -757,34 +832,52 @@ IMPORTANT RULES:
             )).scalars().all())
             equipment = await EquipmentService(self.session).load_conditions(agent.id)
             lines = ["--- PRODUCTION, EQUIPMENT AND PENDING EVENTS ---"]
-            if pending:
-                if pending_omitted > 0:
-                    lines.append(
-                        f"PENDING EVENTS FOR YOU ({pending_total} unprocessed; "
-                        f"showing the latest {len(pending)};"
-                        f" {pending_omitted} older event(s) summarized below - "
-                        "act concretely):"
-                    )
-                else:
+            if pending_groups:
+                if legacy_compact:
                     lines.append(
                         "PENDING EVENTS FOR YOU (unprocessed; you were woken because "
                         "something happened - act concretely):"
                     )
-                for event in reversed(pending):
-                    lines.append("- " + self._format_world_event(event))
-                if pending_omitted > 0:
+                    for group in sorted(
+                        pending_groups,
+                        key=lambda g: (g["last_minute"], g["latest_event_id"]),
+                    ):
+                        lines.append("- " + group["summary"])
+                else:
+                    lines.append(
+                        f"PENDING EVENTS FOR YOU ({pending_total} unprocessed in "
+                        f"{group_count} unique group(s); showing top "
+                        f"{len(pending_groups)} by priority/recency, highest first - "
+                        "act concretely):"
+                    )
+                    for group in pending_groups:
+                        lines.append("- " + group["line"])
+                    omitted_by_type = queue_summary.get("omitted_by_type") or {}
                     type_text = ", ".join(
                         f"{event_type}={count}"
                         for event_type, count in omitted_by_type.items()
-                    ) or "other"
-                    earliest = pending_bounds[0]
-                    latest = pending_bounds[1]
+                    ) or "none"
+                    priority_text = ", ".join(
+                        f"{label}:{bucket.get('groups', 0)}g/{bucket.get('events', 0)}e"
+                        for label, bucket in
+                        (queue_summary.get("priority_groups") or {}).items()
+                    ) or "none"
+                    entity_text = ", ".join(
+                        f"{kind}={count}"
+                        for kind, count in
+                        (queue_summary.get("by_entity_kind") or {}).items()
+                    ) or "none"
+                    earliest = queue_summary.get("earliest_minute")
+                    latest = queue_summary.get("latest_minute")
                     lines.append(
-                        f"PENDING QUEUE SUMMARY: {pending_total} pending total; "
-                        f"showing the latest {len(pending)}; omitted {pending_omitted} "
-                        f"older event(s) by type: {type_text}; pending event minutes "
-                        f"{earliest}-{latest}. Read the shown events and current world "
-                        "state; do not ask for every historical event."
+                        f"PENDING QUEUE SUMMARY: {pending_total} pending event(s) in "
+                        f"{group_count} unique group(s); showing top "
+                        f"{len(pending_groups)}; omitted {omitted_groups} group(s)/"
+                        f"{omitted_events} event(s) by type: {type_text}; duplicates "
+                        f"collapsed: {duplicates}; priority groups: {priority_text}; "
+                        f"entity groups: {entity_text}; pending event minutes "
+                        f"{earliest}-{latest}. Read the shown grouped events and "
+                        "current world state; do not ask for every historical event."
                     )
             else:
                 lines.append("PENDING EVENTS FOR YOU: none.")

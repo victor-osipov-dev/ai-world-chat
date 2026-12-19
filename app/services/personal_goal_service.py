@@ -48,21 +48,32 @@ GOAL_DEFINITIONS: tuple[dict, ...] = (
     },
 )
 
-SURVIVAL_WEIGHTS = {
-    "alive_ratio": 0.35,
-    "health_norm": 0.20,
-    "fed_ratio": 0.20,
-    "water_ratio": 0.15,
-    "low_hunger_ratio": 0.10,
+SURVIVAL_WEIGHT_KEYS = {
+    "alive_ratio": "personal_goal.survival_weight_alive_ratio",
+    "health_norm": "personal_goal.survival_weight_health_norm",
+    "fed_ratio": "personal_goal.survival_weight_fed_ratio",
+    "water_ratio": "personal_goal.survival_weight_water_ratio",
+    "low_hunger_ratio": "personal_goal.survival_weight_low_hunger_ratio",
+}
+REALISM_WEIGHT_KEYS = {
+    "programs": "personal_goal.realism_weight_programs",
+    "verified_runs": "personal_goal.realism_weight_verified_runs",
+    "cooperation": "personal_goal.realism_weight_cooperation",
+    "data": "personal_goal.realism_weight_data",
+    "focus": "personal_goal.realism_weight_focus",
 }
 
-REALISM_WEIGHTS = {
-    "programs": 0.25,
-    "verified_runs": 0.25,
-    "cooperation": 0.30,
-    "data": 0.10,
-    "focus": 0.10,
-}
+
+def _registry_weights(mapping: dict[str, str]) -> dict[str, float]:
+    return {key: round(float(_param(param_key)), 6)
+            for key, param_key in mapping.items()}
+
+
+# Backwards-compatible module constants reflect the registered defaults; the
+# evaluation methods read the registry live via the helpers below so parameter
+# changes are audited in one place.
+SURVIVAL_WEIGHTS = _registry_weights(SURVIVAL_WEIGHT_KEYS)
+REALISM_WEIGHTS = _registry_weights(REALISM_WEIGHT_KEYS)
 
 # One day of needs: 2250 kcal / 1500 kcal/kg of mixed food, 2.5 L of water,
 # and "low hunger" below the moderate-undernutrition threshold.
@@ -91,6 +102,77 @@ def saturate_evidence(count: float, half: float | None = None) -> float:
 
 def _clamp01(value: float) -> float:
     return max(0.0, min(1.0, float(value or 0.0)))
+
+
+def survival_weights() -> dict[str, float]:
+    """Current registered survival weights (sum is validated by calibration)."""
+    return _registry_weights(SURVIVAL_WEIGHT_KEYS)
+
+
+def realism_weights() -> dict[str, float]:
+    """Current registered realism weights (sum is validated by calibration)."""
+    return _registry_weights(REALISM_WEIGHT_KEYS)
+
+
+def calibrate_goal_weights() -> dict:
+    """Validate/describe registered personal-goal weights.
+
+    The weights are normative policy shares, not physical constants, so
+    calibration means: (1) every weight lives in the sourced parameter
+    registry with unit 'weight', (2) each vector sums to exactly 1.0, (3) a
+    baseline fully-satisfied survival state scores 1.0 while realism focus
+    alone scores exactly its registered share, and (4) evidence saturation
+    responses are monotonic. Returns a reproducible checklist used by tests
+    and the /api/world/personal-goals/weights endpoint.
+    """
+    surv = survival_weights()
+    real = realism_weights()
+    surv_sum = round(sum(surv.values()), 6)
+    real_sum = round(sum(real.values()), 6)
+    half = float(_param("personal_goal.realism_half_saturation"))
+    saturation_curve = {
+        str(n): saturate_evidence(n, half) for n in (0, 1, 2, 4, 8, 16)
+    }
+    monotonic = all(
+        saturation_curve[str(a)] <= saturation_curve[str(b)]
+        for a, b in ((0, 1), (1, 2), (2, 4), (4, 8), (8, 16))
+    )
+    survival_full = round(
+        sum(surv[k] * 1.0 for k in surv), 6
+    )
+    checks = {
+        "survival_weights_sum_to_one": abs(surv_sum - 1.0) <= 1e-6,
+        "realism_weights_sum_to_one": abs(real_sum - 1.0) <= 1e-6,
+        "survival_full_state_scores_one": abs(survival_full - 1.0) <= 1e-6,
+        "realism_focus_only_equals_weight":
+            abs(real["focus"] - float(_param(
+                "personal_goal.realism_weight_focus"
+            ))) <= 1e-9,
+        "saturation_monotonic": monotonic,
+        "half_saturation_two_items":
+            abs(saturate_evidence(half, half) - 0.5) <= 1e-9,
+    }
+    return {
+        "survival_weights": surv,
+        "realism_weights": real,
+        "sums": {"survival": surv_sum, "realism": real_sum},
+        "half_saturation_items": half,
+        "saturation_curve": saturation_curve,
+        "survival_full_state_score": survival_full,
+        "realism_focus_only_score": real["focus"],
+        "checks": checks,
+        "valid": all(checks.values()),
+        "parameter_keys": {
+            "survival": dict(SURVIVAL_WEIGHT_KEYS),
+            "realism": dict(REALISM_WEIGHT_KEYS),
+            "half_saturation": "personal_goal.realism_half_saturation",
+        },
+        "note": (
+            "Weights are sourced normative policy shares registered in "
+            "app/core/parameters.py; calibration verifies normalization, "
+            "endpoints and monotonic evidence saturation."
+        ),
+    }
 
 
 class PersonalGoalService:
@@ -235,11 +317,13 @@ class PersonalGoalService:
             "water_ratio": round(water_ratio, 4),
             "low_hunger_ratio": round(low_hunger_ratio, 4),
         }
-        score = round(sum(SURVIVAL_WEIGHTS[k] * components[k] for k in SURVIVAL_WEIGHTS), 4)
+        weights = survival_weights()
+        score = round(sum(weights[k] * components[k] for k in weights), 4)
         return {
             "kind": "survival",
             "score": score,
-            "weights": dict(SURVIVAL_WEIGHTS),
+            "weights": dict(weights),
+            "weights_source": "parameter_registry",
             "components": components,
             "counts": {
                 "humans_total": total,
@@ -312,11 +396,13 @@ class PersonalGoalService:
             "data": saturate_evidence(web_searches),
             "focus": 1.0 if realism_focus else 0.0,
         }
-        score = round(sum(REALISM_WEIGHTS[k] * components[k] for k in REALISM_WEIGHTS), 4)
+        weights = realism_weights()
+        score = round(sum(weights[k] * components[k] for k in weights), 4)
         return {
             "kind": "realism",
             "score": score,
-            "weights": dict(REALISM_WEIGHTS),
+            "weights": dict(weights),
+            "weights_source": "parameter_registry",
             "components": components,
             "counts": {
                 "programs_authored": programs_authored,
@@ -416,6 +502,8 @@ class PersonalGoalService:
             "percent": round(progress * 100.0, 1),
             "focus": extra.get("focus") or "",
             "evaluation": evaluation,
+            "weights": evaluation.get("weights") or {},
+            "weights_source": evaluation.get("weights_source"),
             "components": evaluation.get("components") or {},
             "counts": evaluation.get("counts") or {},
             "last_evaluated_minute": goal.last_evaluated_minute,

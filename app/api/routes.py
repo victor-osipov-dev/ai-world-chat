@@ -201,6 +201,57 @@ class AckEventsRequest(BaseModel):
     up_to_minute: int | None = None
 
 
+class InformationObserveRequest(BaseModel):
+    human_id: int
+    topic: str = "local_survey"
+    resource_type: str | None = None
+    minute: int | None = None
+    note: str = ""
+
+
+class InformationRumorRequest(BaseModel):
+    source_record_id: int
+    listener_human_id: int
+    carrier_human_id: int | None = None
+    minute: int | None = None
+    note: str = ""
+
+
+class CreateLibraryRequest(BaseModel):
+    controller_agent_id: int
+    region_id: int
+    name: str = ""
+    curator_human_id: int | None = None
+    minute: int | None = None
+
+
+class ArchiveRecordRequest(BaseModel):
+    human_id: int
+    record_id: int | None = None
+    include_rumors: bool = True
+    minute: int | None = None
+
+
+class InformationResearchRequest(BaseModel):
+    researcher_human_id: int
+    topic: str
+    resource_type: str | None = None
+    region_id: int | None = None
+    minute: int | None = None
+
+
+class WarehouseTermsRequest(BaseModel):
+    controller_agent_id: int
+    region_id: int
+    owner_type: str = "controller"
+    owner_human_id: int | None = None
+    fee_resource: str = "food"
+    storage_fee_per_kg_day: float | None = None
+    handling_fee_per_kg: float | None = None
+    name: str | None = None
+    minute: int | None = None
+
+
 
 
 
@@ -443,6 +494,13 @@ async def set_agent_goal_focus(agent_id: int, req: GoalFocusRequest,
 async def world_personal_goals(session: AsyncSession = Depends(get_session)):
     """Fresh evaluation of the survival + realism goals of every controller."""
     return await PersonalGoalService(session).overview(commit=True)
+
+
+@router.get("/world/personal-goals/weights")
+async def world_personal_goal_weights():
+    """Registered personal-goal weights with normalization/calibration checks."""
+    from app.services.personal_goal_service import calibrate_goal_weights
+    return calibrate_goal_weights()
 
 
 @router.post("/agents/{agent_id}/wake")
@@ -759,6 +817,181 @@ async def run_world_scenario(name: str, req: ScenarioRunRequest | None = None,
     }
 
 
+@router.get("/world/thermodynamics")
+async def world_thermodynamics():
+    """Gas-species inventory, BOF carbon balance, calcination heat and air separation."""
+    from app.services.thermo_service import ThermoService
+    return ThermoService().metrics()
+
+
+@router.get("/world/culture")
+async def world_culture(controller_agent_id: int | None = None,
+                        category: str | None = None,
+                        session: AsyncSession = Depends(get_session)):
+    """Emergent professions, practice hours and cultural trait distribution."""
+    from app.services.culture_service import CultureService
+    service = CultureService(session)
+    return {
+        "metrics": await service.metrics(controller_agent_id),
+        "traits": await service.list_traits(
+            controller_agent_id=controller_agent_id, category=category
+        ),
+    }
+
+
+@router.get("/world/culture/humans/{human_id}")
+async def world_human_culture(human_id: int,
+                              session: AsyncSession = Depends(get_session)):
+    """One human's profession, practice minutes and full trait provenance."""
+    from app.services.culture_service import CultureService
+    data = await CultureService(session).human_culture(human_id)
+    if data is None:
+        raise HTTPException(404, f"Human {human_id} not found")
+    return data
+
+
+@router.get("/world/information")
+async def world_information(controller_agent_id: int | None = None,
+                            kind: str | None = None,
+                            region_id: int | None = None,
+                            topic: str | None = None,
+                            library_id: int | None = None,
+                            limit: int = 100,
+                            session: AsyncSession = Depends(get_session)):
+    """In-world observations, rumor testimony, research syntheses and metrics."""
+    from app.services.information_service import InformationService
+    service = InformationService(session)
+    return {
+        "records": await service.list_records(
+            controller_agent_id=controller_agent_id, kind=kind,
+            region_id=region_id, topic=topic, library_id=library_id,
+            limit=limit,
+        ),
+        "metrics": await service.metrics(controller_agent_id),
+    }
+
+
+@router.post("/world/information/observe")
+async def world_information_observe(
+        req: InformationObserveRequest,
+        session: AsyncSession = Depends(get_session)):
+    """Record an observation of real regional deposits/population state."""
+    from app.services.information_service import InformationError, InformationService
+    try:
+        record = await InformationService(session).observe(
+            req.human_id, topic=req.topic, resource_type=req.resource_type,
+            minute=req.minute, note=req.note,
+        )
+    except InformationError as exc:
+        raise HTTPException(400, str(exc))
+    await session.commit()
+    return {"record": record}
+
+
+@router.post("/world/information/rumor")
+async def world_information_rumor(
+        req: InformationRumorRequest,
+        session: AsyncSession = Depends(get_session)):
+    """Relay testimony of an existing record; confidence decays per hop."""
+    from app.services.information_service import InformationError, InformationService
+    try:
+        record = await InformationService(session).relay_rumor(
+            req.source_record_id, req.listener_human_id,
+            minute=req.minute, carrier_human_id=req.carrier_human_id,
+            note=req.note,
+        )
+    except InformationError as exc:
+        raise HTTPException(400, str(exc))
+    await session.commit()
+    return {"record": record}
+
+
+@router.post("/world/information/research")
+async def world_information_research(
+        req: InformationResearchRequest,
+        session: AsyncSession = Depends(get_session)):
+    """Aggregate accessible in-world records into a research synthesis."""
+    from app.services.information_service import InformationError, InformationService
+    try:
+        record = await InformationService(session).research(
+            req.topic, req.researcher_human_id,
+            resource_type=req.resource_type, region_id=req.region_id,
+            minute=req.minute,
+        )
+    except InformationError as exc:
+        raise HTTPException(400, str(exc))
+    await session.commit()
+    return {"record": record}
+
+
+@router.get("/world/libraries")
+async def world_libraries(controller_agent_id: int | None = None,
+                          region_id: int | None = None,
+                          session: AsyncSession = Depends(get_session)):
+    """Community libraries founded with ledgered materials."""
+    from app.services.information_service import InformationService
+    return {
+        "libraries": await InformationService(session).list_libraries(
+            controller_agent_id=controller_agent_id, region_id=region_id,
+        )
+    }
+
+
+@router.post("/world/libraries")
+async def world_create_library(
+        req: CreateLibraryRequest,
+        session: AsyncSession = Depends(get_session)):
+    """Found a library, consuming timber and cordage from community stock."""
+    from app.services.information_service import InformationError, InformationService
+    try:
+        library = await InformationService(session).create_library(
+            req.controller_agent_id, req.region_id, req.name,
+            curator_human_id=req.curator_human_id, minute=req.minute,
+        )
+    except InformationError as exc:
+        raise HTTPException(400, str(exc))
+    await session.commit()
+    return {"library": library}
+
+
+@router.get("/world/libraries/{library_id}/records")
+async def world_library_records(library_id: int,
+                                session: AsyncSession = Depends(get_session)):
+    """Catalog of records archived in one library."""
+    from app.services.information_service import InformationError, InformationService
+    service = InformationService(session)
+    try:
+        records = await service.library_records(library_id)
+        libraries = await service.list_libraries()
+    except InformationError as exc:
+        raise HTTPException(404, str(exc))
+    library = next((lib for lib in libraries if lib["id"] == library_id), None)
+    return {"library": library, "records": records}
+
+
+@router.post("/world/libraries/{library_id}/archive")
+async def world_archive_library(
+        library_id: int, req: ArchiveRecordRequest,
+        session: AsyncSession = Depends(get_session)):
+    """Archive one record or all local community records into a library."""
+    from app.services.information_service import InformationError, InformationService
+    service = InformationService(session)
+    try:
+        if req.record_id is not None:
+            result = await service.archive_record(
+                library_id, req.record_id, req.human_id, minute=req.minute
+            )
+        else:
+            result = await service.archive_local_records(
+                library_id, req.human_id,
+                include_rumors=req.include_rumors, minute=req.minute,
+            )
+    except InformationError as exc:
+        raise HTTPException(400, str(exc))
+    await session.commit()
+    return {"result": result}
+
+
 @router.get("/world/equipment")
 async def world_equipment(controller_agent_id: int | None = None,
                           session: AsyncSession = Depends(get_session)):
@@ -769,6 +1002,36 @@ async def world_equipment(controller_agent_id: int | None = None,
             controller_agent_id
         )
     }
+
+
+@router.get("/world/equipment/reliability")
+async def world_equipment_reliability(controller_agent_id: int | None = None,
+                                      session: AsyncSession = Depends(get_session)):
+    """Reference-vs-observed per-unit reliability calibration diagnostics."""
+    from app.services.equipment_service import EquipmentService
+    return await EquipmentService(session).reliability_report(controller_agent_id)
+
+
+@router.get("/world/terrain")
+async def world_terrain(session: AsyncSession = Depends(get_session)):
+    """Terrain classes and registered rolling-resistance multipliers per region."""
+    from sqlalchemy import select
+    from app.models.models import Region
+    from app.services.terrain_service import region_terrain_factor, terrain_class
+    regions = list((await session.execute(
+        select(Region).order_by(Region.id)
+    )).scalars().all())
+    out = []
+    for region in regions:
+        out.append({
+            "region_id": region.id,
+            "code": region.code,
+            "name": region.name,
+            "biome": region.biome,
+            "terrain_class": terrain_class(region),
+            "terrain_factor": region_terrain_factor(region),
+        })
+    return {"regions": out}
 
 
 @router.get("/world/logistics")
@@ -792,6 +1055,37 @@ async def world_warehouses(controller_agent_id: int | None = None,
             controller_agent_id
         )
     }
+
+
+@router.post("/world/warehouses/terms")
+async def world_warehouse_terms(req: WarehouseTermsRequest,
+                                session: AsyncSession = Depends(get_session)):
+    """Configure warehouse ownership/stewardship and service fee terms."""
+    from app.services.logistics_service import LogisticsError, LogisticsService
+    service = LogisticsService(session)
+    try:
+        warehouse = await service.set_warehouse_terms(
+            req.controller_agent_id, req.region_id,
+            owner_type=req.owner_type, owner_human_id=req.owner_human_id,
+            fee_resource=req.fee_resource,
+            storage_fee_per_kg_day=req.storage_fee_per_kg_day,
+            handling_fee_per_kg=req.handling_fee_per_kg,
+            name=req.name, minute=req.minute,
+        )
+    except LogisticsError as exc:
+        raise HTTPException(400, str(exc))
+    await session.commit()
+    return {"warehouse": warehouse}
+
+
+@router.get("/world/logistics/economics")
+async def world_logistics_economics(controller_agent_id: int | None = None,
+                                    session: AsyncSession = Depends(get_session)):
+    """Ledger totals for porter/teamster wages, warehouse fees and pack feed."""
+    from app.services.logistics_service import LogisticsService
+    return await LogisticsService(session).economics_summary(
+        controller_agent_id
+    )
 
 
 @router.get("/world/shipments")
@@ -824,6 +1118,67 @@ async def world_events(controller_agent_id: int | None = None,
         )
     except EventJournalError as e:
         raise HTTPException(404, str(e))
+
+
+@router.get("/world/events/queue")
+async def world_event_queue(controller_agent_id: int | None = None,
+                            minute: int | None = None, limit: int = 12,
+                            session: AsyncSession = Depends(get_session)):
+    """Priority/deduplicated pending event queue grouped by entity."""
+    from app.services.event_journal_service import (
+        EventJournalError, EventJournalService,
+    )
+    try:
+        return await EventJournalService(session).pending_queue(
+            controller_agent_id, minute=minute, limit=limit
+        )
+    except EventJournalError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.get("/world/events/stream")
+async def world_event_stream(controller_agent_id: int | None = None,
+                             interval: float = 2.0, limit: int = 12,
+                             session: AsyncSession = Depends(get_session)):
+    """Server-Sent Events push of the grouped pending controller queue."""
+    import asyncio
+    import json
+    from fastapi.responses import StreamingResponse
+    from app.core.database import async_session
+    from app.services.event_journal_service import (
+        EventJournalError, EventJournalService,
+    )
+    if controller_agent_id is not None:
+        try:
+            await EventJournalService(session).pending_queue(
+                controller_agent_id, limit=1
+            )
+        except EventJournalError as e:
+            raise HTTPException(404, str(e))
+    delay = max(0.25, min(float(interval or 2.0), 30.0))
+
+    async def event_stream():
+        while True:
+            try:
+                async with async_session() as live_session:
+                    payload = await EventJournalService(
+                        live_session
+                    ).pending_queue(controller_agent_id, limit=limit)
+                yield "data: " + json.dumps(
+                    payload, ensure_ascii=False, default=str
+                ) + "\n\n"
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # keep the stream honest and alive
+                yield "event: error\ndata: " + json.dumps(
+                    {"error": str(exc)}, ensure_ascii=False
+                ) + "\n\n"
+            await asyncio.sleep(delay)
+
+    return StreamingResponse(
+        event_stream(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/world/events/ack")

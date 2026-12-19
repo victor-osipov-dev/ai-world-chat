@@ -234,6 +234,18 @@ class DemographyService:
                 }
             plan.pop("pregnancy", None)
             mother.strategic_plan = plan
+            from app.services.culture_service import CultureService
+            try:
+                await CultureService(self.session).inherit_traits(
+                    child.id,
+                    [mother.id] + ([father.id] if father else (
+                        [int(pregnancy["father_id"])]
+                        if pregnancy.get("father_id") else []
+                    )),
+                    minute,
+                )
+            except Exception:
+                pass
             births.append({
                 "human_id": child.id,
                 "name": child.name,

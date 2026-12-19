@@ -260,6 +260,69 @@ PARAMETERS: dict[str, Parameter] = {
         "after 2 independent items an agent gets half credit, after 4 three quarters.",
         "Half-saturation constant for realism progress.", "goals",
     ),
+    # ---------- calibrated personal-goal weights (Stage 33) ----------
+    "personal_goal.survival_weight_alive_ratio": _p(
+        "personal_goal.survival_weight_alive_ratio", 0.35, "weight",
+        "Normative survival priority: demographic survival of the controlled "
+        "group carries the largest single share (35%), consistent with the "
+        "survival-first agent objective; calibrated policy weight, low confidence.",
+        "Weight of living-alive ratio in survival progress.", "goals",
+    ),
+    "personal_goal.survival_weight_health_norm": _p(
+        "personal_goal.survival_weight_health_norm", 0.20, "weight",
+        "Health status share (20%) reflects WHO-style health functioning as a "
+        "core survival dimension; calibrated policy weight, low confidence.",
+        "Weight of normalized health in survival progress.", "goals",
+    ),
+    "personal_goal.survival_weight_fed_ratio": _p(
+        "personal_goal.survival_weight_fed_ratio", 0.20, "weight",
+        "Food security share (20%) uses FAO/WHO daily energy need (2250 kcal) "
+        "as the secure-stock threshold; calibrated policy weight, low confidence.",
+        "Weight of food-secure ratio in survival progress.", "goals",
+    ),
+    "personal_goal.survival_weight_water_ratio": _p(
+        "personal_goal.survival_weight_water_ratio", 0.15, "weight",
+        "Water security share (15%) uses EFSA adequate intake (2.5 L/day) as "
+        "the secure-stock threshold; calibrated policy weight, low confidence.",
+        "Weight of water-secure ratio in survival progress.", "goals",
+    ),
+    "personal_goal.survival_weight_low_hunger_ratio": _p(
+        "personal_goal.survival_weight_low_hunger_ratio", 0.10, "weight",
+        "Low-hunger share (10%) uses the moderate-undernutrition hunger "
+        "threshold; calibrated policy weight, low confidence.",
+        "Weight of low-hunger ratio in survival progress.", "goals",
+    ),
+    "personal_goal.realism_weight_programs": _p(
+        "personal_goal.realism_weight_programs", 0.25, "weight",
+        "Reproducible published programs share (25%) in realism progress; "
+        "calibrated policy weight, low confidence.",
+        "Weight of published programs in realism progress.", "goals",
+    ),
+    "personal_goal.realism_weight_verified_runs": _p(
+        "personal_goal.realism_weight_verified_runs", 0.25, "weight",
+        "Verified program executions share (25%) in realism progress; "
+        "calibrated policy weight, low confidence.",
+        "Weight of verified runs in realism progress.", "goals",
+    ),
+    "personal_goal.realism_weight_cooperation": _p(
+        "personal_goal.realism_weight_cooperation", 0.30, "weight",
+        "Signed/active cooperation agreements share (30%) in realism "
+        "progress (loans, trades, program contracts with real parties); "
+        "calibrated policy weight, low confidence.",
+        "Weight of cooperation agreements in realism progress.", "goals",
+    ),
+    "personal_goal.realism_weight_data": _p(
+        "personal_goal.realism_weight_data", 0.10, "weight",
+        "Verified web/data research share (10%) in realism progress; "
+        "calibrated policy weight, low confidence.",
+        "Weight of verified web research in realism progress.", "goals",
+    ),
+    "personal_goal.realism_weight_focus": _p(
+        "personal_goal.realism_weight_focus", 0.10, "weight",
+        "Declared strategic focus share (10%) in realism progress; "
+        "calibrated policy weight, low confidence.",
+        "Weight of strategic focus in realism progress.", "goals",
+    ),
 
     # ---------- world seeding ----------
     "world.adult_age_min": _p(
@@ -952,6 +1015,21 @@ PARAMETERS: dict[str, Parameter] = {
         "Coke output and byproduct mass from coal.",
         "production",
     ),
+    "production.coke_oven_gas_kg_per_coke_kg": _p(
+        "production.coke_oven_gas_kg_per_coke_kg", 0.20, "kg/kg coke",
+        "By-product coke-oven gas ~14-17% of dry coal charge; with 1.4286 kg "
+        "coal per kg coke, ~0.20 kg gas per kg coke (low-confidence "
+        "worldsteel/cokemaking estimate).",
+        "Coke-oven gas byproduct mass per kg coke.",
+        "production",
+    ),
+    "production.coal_tar_kg_per_coke_kg": _p(
+        "production.coal_tar_kg_per_coke_kg", 0.06, "kg/kg coke",
+        "Coal tar ~3-5% of dry coal charge; ~0.06 kg per kg coke at 70% yield "
+        "(low-confidence cokemaking estimate).",
+        "Coal-tar byproduct mass per kg coke.",
+        "production",
+    ),
     "production.coke_oven_elapsed_hours": _p(
         "production.coke_oven_elapsed_hours", 18.0, "h",
         "Coking cycle ~12-24 h in a coke oven; 18 h nominal.",
@@ -1041,17 +1119,33 @@ PARAMETERS: dict[str, Parameter] = {
         "production",
     ),
     "production.bof_steel_kg_per_batch": _p(
-        "production.bof_steel_kg_per_batch", 0.95, "kg/kg input",
-        "Crude steel output 0.95 kg per 1.0 kg total charge (slag loss 0.05 "
-        "kg); simplified mass balance.",
-        "Primary BOF output and slag byproduct.",
+        "production.bof_steel_kg_per_batch", 0.85, "kg/kg input",
+        "Crude steel output 0.85 kg per 1.0 kg charge (0.90 kg hot metal + "
+        "0.08 kg oxygen + 0.02 kg lime); slag 0.06 kg and off-gas 0.09 kg "
+        "close the mass balance (low-confidence simplified BOF yield).",
+        "Primary BOF steel output.",
         "production",
     ),
     "production.bof_slag_kg_per_batch": _p(
-        "production.bof_slag_kg_per_batch", 0.05, "kg/kg input",
-        "BOF slag mass assigned to close the simplified BOF mass balance; "
+        "production.bof_slag_kg_per_batch", 0.06, "kg/kg input",
+        "BOF slag ~60 kg per 1000 kg charge in this simplified boundary; "
         "estimate.",
         "BOF slag byproduct.",
+        "production",
+    ),
+    "production.bof_offgas_co_kg_per_batch": _p(
+        "production.bof_offgas_co_kg_per_batch", 0.0854, "kg/kg input",
+        "Carbon monoxide mass from BOF decarburization per 1.0 kg charge; "
+        "chosen so carbon from 0.90 kg hot metal (4.3% C) closes against "
+        "0.85 kg steel (0.1% C) and 0.0046 kg CO2 (low-confidence).",
+        "BOF off-gas CO byproduct.",
+        "production",
+    ),
+    "production.bof_offgas_co2_kg_per_batch": _p(
+        "production.bof_offgas_co2_kg_per_batch", 0.0046, "kg/kg input",
+        "Carbon dioxide mass in BOF off-gas per 1.0 kg charge; carbon balance "
+        "with CO and steel (low-confidence estimate).",
+        "BOF off-gas CO2 byproduct.",
         "production",
     ),
     "production.bof_temp_c": _p(
@@ -1392,6 +1486,36 @@ PARAMETERS: dict[str, Parameter] = {
         "Nominal separation temperature used in process constraints.",
         "production",
     ),
+
+    # ---------- Stage 31: thermodynamic / gas chemistry references ----------
+    "thermo.co_lhv_mj_per_kg": _p(
+        "thermo.co_lhv_mj_per_kg", 10.1, "MJ/kg CO",
+        "Lower heating value of carbon monoxide 10.1 MJ/kg (NIST Chemistry "
+        "WebBook / standard thermochemistry: 283 kJ/mol CO).",
+        "Theoretical chemical energy available if BOF CO off-gas is oxidized.",
+        "thermo",
+    ),
+    "thermo.caco3_calcination_kj_per_kg": _p(
+        "thermo.caco3_calcination_kj_per_kg", 1778.0, "kJ/kg CaCO3",
+        "CaCO3 -> CaO + CO2 reaction enthalpy ~178 kJ/mol (CRC Handbook); "
+        "178 / 0.10009 kg/mol = 1778 kJ/kg CaCO3.",
+        "Endothermic heat demand of limestone calcination per kg CaCO3.",
+        "thermo",
+    ),
+    "thermo.pig_iron_carbon_fraction": _p(
+        "thermo.pig_iron_carbon_fraction", 0.043, "mass fraction C",
+        "Blast-furnace hot metal typically contains ~4.0-4.5% carbon; 4.3% "
+        "used for BOF carbon-balance closure (low-confidence estimate).",
+        "Carbon content of BOF pig iron charge.",
+        "thermo",
+    ),
+    "thermo.crude_steel_carbon_fraction": _p(
+        "thermo.crude_steel_carbon_fraction", 0.001, "mass fraction C",
+        "BOF crude steel carbon ~0.05-0.10%; 0.1% used in the simplified "
+        "carbon balance before secondary metallurgy (low confidence).",
+        "Residual carbon content of BOF crude steel.",
+        "thermo",
+    ),
     "production.steel_saw_sheet_kg": _p(
         "production.steel_saw_sheet_kg", 0.35, "kg",
         "Steel stock for one workshop steel saw blade/back forged from "
@@ -1650,6 +1774,35 @@ EQUIPMENT_WEAR_CLASSES: dict[str, dict] = {
             "curve."
         ),
     },
+    "cobble_hammer": {
+        "points_per_use": 2.5,
+        "source": (
+            "Natural river-cobble hammer/stone-tool wear estimate: edge "
+            "crushing, re-pecking and re-grinding after roughly 30 heavy "
+            "knapping/crushing uses (2.5 condition points per use on the 0-100 "
+            "index). Low-confidence experimental-archaeology estimate, not a "
+            "measured use-life curve."
+        ),
+    },
+    "stone_anvil": {
+        "points_per_use": 1.0,
+        "source": (
+            "Natural cobble anvil/press-stone wear estimate: surface pitting "
+            "and re-dressing after roughly 80 uses (1.0 condition point per "
+            "use). Low-confidence experimental-archaeology estimate, not a "
+            "measured use-life curve."
+        ),
+    },
+    "pack_animal": {
+        "points_per_use": 3.0,
+        "source": (
+            "Pack animal (donkey-sized) working-condition wear estimate: "
+            "loaded trip fatigue, saddle/hoof strain and recovery need about "
+            "27 loaded trips from condition 100 to the critical threshold 20 "
+            "(3 condition points per trip). Low-confidence simulation-scale "
+            "husbandry estimate, not a veterinary fatigue curve."
+        ),
+    },
 }
 
 EQUIPMENT_WEAR_SPECS: dict[str, str] = {
@@ -1673,6 +1826,9 @@ EQUIPMENT_WEAR_SPECS: dict[str, str] = {
     "steel_saw": "hand_tool",
     "stone_axe": "stone_tool",
     "hand_cart": "wooden_vehicle",
+    "cobble_hammer": "cobble_hammer",
+    "stone_anvil": "stone_anvil",
+    "pack_animal": "pack_animal",
 }
 
 for _resource, _wear_class in EQUIPMENT_WEAR_SPECS.items():
@@ -1908,6 +2064,346 @@ PARAMETERS["production.hand_cart_build_labor_hours"] = _p(
     "production.hand_cart_build_labor_hours", 4.0, "h",
     "Direct labour to build and fit one hand cart; low-confidence estimate.",
     "Labour time to build one hand cart.", "production",
+)
+
+
+# Stage 32: emergent professions, cultural transmission and in-world knowledge.
+PARAMETERS["culture.profession_min_practice_hours"] = _p(
+    "culture.profession_min_practice_hours", 8.0, "h",
+    "Emergent-role threshold: a person needs roughly one working day of "
+    "accumulated practice in one activity (8 h) before that activity is "
+    "recognized as their profession; simulation-scale policy, low confidence.",
+    "Minimum practice hours in the leading activity before a profession appears.",
+    "culture",
+)
+PARAMETERS["culture.profession_skill_min"] = _p(
+    "culture.profession_skill_min", 0.25, "fraction",
+    "Minimum matched skill level (0..1) required for skill-gated professions; "
+    "low-confidence simulation threshold.",
+    "Skill floor for recognizing a profession from practice.",
+    "culture",
+)
+PARAMETERS["culture.innovation_practice_hours"] = _p(
+    "culture.innovation_practice_hours", 12.0, "h",
+    "Practice accumulation that turns repeated action into a shared custom or "
+    "craft tradition (one and a half working days); simulation-scale policy, "
+    "low confidence.",
+    "Practice threshold for a practice-derived cultural trait.",
+    "culture",
+)
+PARAMETERS["culture.social_learning_rate_per_hour"] = _p(
+    "culture.social_learning_rate_per_hour", 0.25, "strength/h",
+    "During social time, a listener gains up to 0.25 trait-strength points per "
+    "social hour from a co-present carrier; encoding rate for social "
+    "transmission, low confidence (not an empirical measurement).",
+    "Rate at which social time transmits cultural traits between people.",
+    "culture",
+)
+PARAMETERS["culture.social_learning_min_minutes"] = _p(
+    "culture.social_learning_min_minutes", 30.0, "min",
+    "Minimum co-present social time before teaching/learning is evaluated; "
+    "simulation-scale threshold, low confidence.",
+    "Social minutes needed for social learning.",
+    "culture",
+)
+PARAMETERS["culture.trait_inherit_probability"] = _p(
+    "culture.trait_inherit_probability", 0.75, "fraction",
+    "Children inherit a parent's cultural trait with 75% probability as a "
+    "model of vertical cultural transmission (low-confidence simulation "
+    "encoding; not a measured heritability).",
+    "Probability that a newborn inherits a parent's trait.",
+    "culture",
+)
+
+PARAMETERS["information.rumor_confidence_decay"] = _p(
+    "information.rumor_confidence_decay", 0.65, "fraction/hop",
+    "Each retelling multiplies reported confidence by 0.65 (testimony decay "
+    "with hearsay hops); communication-model encoding, low confidence.",
+    "Confidence multiplier per rumor relay hop.",
+    "information",
+)
+PARAMETERS["information.min_rumor_confidence"] = _p(
+    "information.min_rumor_confidence", 0.15, "confidence",
+    "Rumors whose transmitted confidence would fall below 0.15 are not "
+    "recorded as new hearsay; low-confidence encoding.",
+    "Minimum confidence for recording a relayed rumor.",
+    "information",
+)
+PARAMETERS["information.library_timber_m3"] = _p(
+    "information.library_timber_m3", 0.003, "m3",
+    "Timber for shelves/tablets/rack to found one small community archive: "
+    "0.003 m3 ~= 2 kg hardwood at the registered wood density (650 kg/m3); "
+    "low-confidence workshop-scale estimate.",
+    "Timber volume consumed from community stock to found a library.",
+    "information",
+)
+PARAMETERS["information.library_plant_fiber_kg"] = _p(
+    "information.library_plant_fiber_kg", 1.0, "kg",
+    "Plant fibre for lashings/bindings/cordage on archive shelves and "
+    "tablets for one community archive; low-confidence workshop-scale estimate.",
+    "Plant fibre consumed from community stock to found a library.",
+    "information",
+)
+PARAMETERS["information.research_hours"] = _p(
+    "information.research_hours", 2.0, "h",
+    "Time a researcher spends comparing observations, testimony and archived "
+    "records to compile a synthesis; low-confidence simulation-scale estimate.",
+    "Labour time recorded for an in-world research synthesis.",
+    "information",
+)
+PARAMETERS["information.observation_interval_minutes"] = _p(
+    "information.observation_interval_minutes", 1440.0, "min",
+    "Automatic community surveys of real regional stocks are recorded at most "
+    "once per simulated day per controller/region; simulation policy.",
+    "Minimum simulated minutes between automatic community observations.",
+    "information",
+)
+
+# Stage 34: natural cobble tool refurbishment, load/terrain wear and
+# reliability calibration diagnostics.
+PARAMETERS["production.repair_cobble_hammer_cobble_kg"] = _p(
+    "production.repair_cobble_hammer_cobble_kg", 0.75, "kg",
+    "Fresh river cobble mass for re-pecking/grinding a worn natural cobble "
+    "hammer face; low-confidence experimental-archaeology estimate.",
+    "Cobble consumed to refurbish one natural cobble hammer unit.",
+    "production",
+)
+PARAMETERS["production.repair_cobble_hammer_elapsed_hours"] = _p(
+    "production.repair_cobble_hammer_elapsed_hours", 1.0, "h",
+    "Selecting, pecking and grinding a usable cobble hammer face; "
+    "low-confidence experimental-archaeology estimate.",
+    "Elapsed time to refurbish one cobble hammer.",
+    "production",
+)
+PARAMETERS["production.repair_cobble_hammer_labor_hours"] = _p(
+    "production.repair_cobble_hammer_labor_hours", 0.5, "h",
+    "Direct labour to re-peck and grind one cobble hammer; low-confidence "
+    "estimate.",
+    "Labour time to refurbish one cobble hammer.",
+    "production",
+)
+PARAMETERS["production.repair_stone_anvil_cobble_kg"] = _p(
+    "production.repair_stone_anvil_cobble_kg", 2.0, "kg",
+    "Fresh cobble mass for re-dressing a pitted natural anvil/press block; "
+    "low-confidence experimental-archaeology estimate.",
+    "Cobble consumed to re-dress one natural stone anvil.",
+    "production",
+)
+PARAMETERS["production.repair_stone_anvil_elapsed_hours"] = _p(
+    "production.repair_stone_anvil_elapsed_hours", 2.0, "h",
+    "Cleaning, levelling and re-dressing a natural cobble anvil block; "
+    "low-confidence experimental-archaeology estimate.",
+    "Elapsed time to re-dress one stone anvil.",
+    "production",
+)
+PARAMETERS["production.repair_stone_anvil_labor_hours"] = _p(
+    "production.repair_stone_anvil_labor_hours", 1.0, "h",
+    "Direct labour to re-dress one natural stone anvil; low-confidence "
+    "estimate.",
+    "Labour time to re-dress one stone anvil.",
+    "production",
+)
+
+# Terrain multipliers are a low-confidence surface/land-cover proxy for
+# loaded-cart rolling resistance and route cost. They are not measured
+# rolling-resistance coefficients; biome keywords come from seeded real places.
+_TERRAIN_PARAMS = (
+    ("grassland", 1.0, "Savanna/grassland/riverine plains: nominal rolling "
+                       "surface (1.0x)."),
+    ("riverine", 1.0, "Alluvial plains, river valleys and lake margins: "
+                      "nominal rolling surface (1.0x)."),
+    ("arid", 1.15, "Desert/semi-arid scrubland: loose sand/gravel increases "
+                   "loaded-wheel effort (1.15x)."),
+    ("wetland", 1.2, "Delta/mangrove/wetland: soft ground raises rolling "
+                     "resistance (1.20x)."),
+    ("boreal", 1.25, "Taiga/wetland mosaics: rough rooty ground/soft patches "
+                     "(1.25x)."),
+    ("plateau", 1.3, "Highveld/plateau: undulating rocky ground (1.30x)."),
+    ("forest", 1.3, "Tropical rainforest: roots, mud and dense cover "
+                    "(1.30x)."),
+    ("highland", 1.45, "Mountain/highland terrain: steep, rocky slopes "
+                       "(1.45x)."),
+)
+for _name, _value, _note in _TERRAIN_PARAMS:
+    PARAMETERS[f"logistics.terrain_factor_{_name}"] = _p(
+        f"logistics.terrain_factor_{_name}", _value, "multiplier",
+        "Low-confidence land-cover/terrain proxy for loaded cart wear and "
+        f"route cost ({_note}) Inspired by Tobler hiking-function surface/"
+        "slope effects, but without a DEM this is a biome-class multiplier, "
+        "not a measured friction coefficient.",
+        f"Terrain roughness multiplier for {_name} route segments.",
+        "logistics",
+    )
+
+PARAMETERS["equipment.cart_empty_wear_fraction"] = _p(
+    "equipment.cart_empty_wear_fraction", 0.45, "fraction",
+    "Even an empty hand cart wears its wheels/axle; 45% of full-load wear is "
+    "assigned at zero load, rising linearly to 100% at rated capacity "
+    "(low-confidence Palmgren-Miner style load-damage encoding).",
+    "Fraction of nominal cart wear occurring at zero payload.",
+    "equipment",
+)
+PARAMETERS["equipment.calibration_min_uses"] = _p(
+    "equipment.calibration_min_uses", 20.0, "uses",
+    "Minimum observed equipment uses needed before an empirical/reference "
+    "reliability calibration ratio is reported as meaningful; simulation-scale "
+    "diagnostic threshold, low confidence.",
+    "Minimum uses for reliability calibration diagnostics.",
+    "equipment",
+)
+PARAMETERS["equipment.calibration_min_failures"] = _p(
+    "equipment.calibration_min_failures", 3.0, "failures",
+    "Minimum observed failures before an empirical failure-rate comparison is "
+    "reported as meaningful; simulation-scale diagnostic threshold, low "
+    "confidence.",
+    "Minimum failures for empirical failure-rate diagnostics.",
+    "equipment",
+)
+PARAMETERS["equipment.calibration_tolerance_fraction"] = _p(
+    "equipment.calibration_tolerance_fraction", 0.25, "fraction",
+    "Observed normalized wear within +/-25% of the registered reference wear "
+    "per use is treated as consistent in the calibration diagnostic; "
+    "low-confidence tolerance.",
+    "Relative tolerance for reliability calibration consistency.",
+    "equipment",
+)
+
+# Stage 35: pack animals, ledgered transport wages, warehouse fees/ownership.
+PARAMETERS["logistics.pack_animal_capacity_kg"] = _p(
+    "logistics.pack_animal_capacity_kg", 60.0, "kg",
+    "Donkey/mule pack load in traditional caravan practice is roughly 50-80 kg "
+    "(FAO/Rural Transport literature; adult African wild ass/donkey mass "
+    "150-250 kg); 60 kg used as low-confidence simulation-scale payload.",
+    "Maximum cargo mass carried per trip by one pack animal.",
+    "logistics",
+)
+PARAMETERS["logistics.pack_animal_feed_kg_per_trip"] = _p(
+    "logistics.pack_animal_feed_kg_per_trip", 1.5, "kg grain/trip",
+    "Concentrated grain ration supplement per loaded pack-animal trip in "
+    "addition to grazing; simulation-scale low-confidence feeding estimate "
+    "(FAO animal feeding practice; not a full long-distance ration).",
+    "Grain consumed from community stock per pack-animal trip.",
+    "logistics",
+)
+PARAMETERS["logistics.pack_animal_empty_wear_fraction"] = _p(
+    "logistics.pack_animal_empty_wear_fraction", 0.6, "fraction",
+    "An animal still tires and wears saddle/hooves even lightly loaded; 60% of "
+    "full-load condition wear is assigned at zero payload, rising linearly to "
+    "100% at rated capacity (low-confidence load-damage encoding).",
+    "Fraction of nominal pack-animal wear at zero payload.",
+    "logistics",
+)
+PARAMETERS["production.pack_animal_wild_game_kg"] = _p(
+    "production.pack_animal_wild_game_kg", 160.0, "kg",
+    "Standing mass of a captured savanna game animal (wild ass/young equine "
+    "stock) represented as wild_game deposit biomass; adult African wild ass "
+    "~150-250 kg (Nowak, Walker's Mammals), 160 kg low-confidence estimate.",
+    "Game-pasture biomass captured for one pack animal.",
+    "production",
+)
+PARAMETERS["production.pack_animal_grain_kg"] = _p(
+    "production.pack_animal_grain_kg", 8.0, "kg",
+    "Grain feed to settle/habituate a newly captured pack animal during "
+    "taming; low-confidence simulation-scale estimate.",
+    "Grain feed input for taming one pack animal.",
+    "production",
+)
+PARAMETERS["production.pack_animal_plant_fiber_kg"] = _p(
+    "production.pack_animal_plant_fiber_kg", 2.0, "kg",
+    "Plant fibre for tether ropes, halter and padding during capture/taming; "
+    "low-confidence estimate.",
+    "Plant fibre input for taming one pack animal.",
+    "production",
+)
+PARAMETERS["production.pack_animal_mass_kg"] = _p(
+    "production.pack_animal_mass_kg", 170.0, "kg",
+    "Mass balance closure of captured game biomass + feed + fibre (160+8+2 kg) "
+    "for one tamed pack animal; simulation-scale estimate.",
+    "Live mass of one pack animal asset.",
+    "production",
+)
+PARAMETERS["production.pack_animal_tame_elapsed_hours"] = _p(
+    "production.pack_animal_tame_elapsed_hours", 72.0, "h",
+    "Capture, tethering, feeding and habituation over about three days; "
+    "low-confidence simulation-scale estimate.",
+    "Elapsed time to tame and provision one pack animal.",
+    "production",
+)
+PARAMETERS["production.pack_animal_tame_labor_hours"] = _p(
+    "production.pack_animal_tame_labor_hours", 24.0, "h",
+    "Direct human labour for capture, tethering, feeding and habituation; "
+    "low-confidence simulation-scale estimate.",
+    "Labour time to tame and provision one pack animal.",
+    "production",
+)
+PARAMETERS["production.repair_pack_animal_grain_kg"] = _p(
+    "production.repair_pack_animal_grain_kg", 2.5, "kg",
+    "Grain feed during rest and recovery of a worn pack animal; low-confidence "
+    "husbandry estimate.",
+    "Grain consumed to restore one pack animal to full working condition.",
+    "production",
+)
+PARAMETERS["production.repair_pack_animal_elapsed_hours"] = _p(
+    "production.repair_pack_animal_elapsed_hours", 12.0, "h",
+    "Rest, feed and hoof/saddle care over half a day to recover working "
+    "condition; low-confidence husbandry estimate.",
+    "Elapsed rest/recovery time for one pack animal.",
+    "production",
+)
+PARAMETERS["production.repair_pack_animal_labor_hours"] = _p(
+    "production.repair_pack_animal_labor_hours", 1.0, "h",
+    "Direct human labour to feed, inspect and tend one resting pack animal; "
+    "low-confidence estimate.",
+    "Labour time to tend one recovering pack animal.",
+    "production",
+)
+
+PARAMETERS["logistics.porter_wage_kg_food_per_labor_day"] = _p(
+    "logistics.porter_wage_kg_food_per_labor_day", 0.05, "kg food/labor-day",
+    "Ledger compensation rate for a porter/teamster: 0.05 kg mixed food per "
+    "walking labour-day (about 75 kcal/day as a simulation-scale token wage; "
+    "explicitly low-confidence because community food stocks are small at "
+    "world start; not a historical wage reconstruction).",
+    "Food transferred to the porter per walking labour-day.",
+    "logistics",
+)
+PARAMETERS["logistics.porter_min_wage_kg_food_per_trip"] = _p(
+    "logistics.porter_min_wage_kg_food_per_trip", 0.01, "kg food/trip",
+    "Minimum token food wage per completed transport trip so even short "
+    "journeys have a nonzero ledger payment; low-confidence simulation policy.",
+    "Minimum food wage per completed transport operation.",
+    "logistics",
+)
+PARAMETERS["logistics.teamster_wage_multiplier"] = _p(
+    "logistics.teamster_wage_multiplier", 1.25, "multiplier",
+    "Teamsters handling a hand cart or pack animal receive 1.25x the basic "
+    "porter token wage to reflect additional handling/care; low-confidence "
+    "policy weight.",
+    "Wage multiplier for hand-cart and pack-animal trips.",
+    "logistics",
+)
+PARAMETERS["logistics.warehouse_storage_fee_kg_per_kg_day"] = _p(
+    "logistics.warehouse_storage_fee_kg_per_kg_day", 0.001,
+    "kg food per kg-day",
+    "Default warehouse storage fee of 0.001 kg mixed food per kg of cargo per "
+    "day (simulation-scale token fee; low confidence, not a market rent "
+    "estimate).",
+    "Default storage fee rate per kg-day of warehouse cargo.",
+    "logistics",
+)
+PARAMETERS["logistics.warehouse_handling_fee_kg_per_kg"] = _p(
+    "logistics.warehouse_handling_fee_kg_per_kg", 0.002, "kg food/kg",
+    "Default warehouse intake/handling fee of 0.002 kg mixed food per kg of "
+    "cargo transferred into the warehouse; low-confidence simulation policy.",
+    "Default handling fee per kg transferred into a warehouse.",
+    "logistics",
+)
+PARAMETERS["logistics.warehouse_storage_included_days"] = _p(
+    "logistics.warehouse_storage_included_days", 7.0, "days",
+    "Storage fee charged on intake covers the first 7 days; longer staging "
+    "accrues an extra overstay fee at dispatch; low-confidence policy.",
+    "Days of storage prepaid at warehouse intake.",
+    "logistics",
 )
 
 

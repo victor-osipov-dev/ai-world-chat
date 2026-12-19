@@ -324,6 +324,14 @@ def test_hand_cart_is_tracked_worn_and_repaired_for_logistics(tmp_path):
             op1 = next(op for op in trip1["operations"]
                        if op["action"] == "transport_material")
             assert op1["parameters"]["vehicle_resource"] == "hand_cart"
+            from app.services.equipment_service import load_stress_factor
+            expected_stress = (
+                load_stress_factor(
+                    op1["parameters"]["load_mass_kg"],
+                    op1["parameters"]["capacity_kg"],
+                )[0] * op1["parameters"]["terrain_factor"]
+            )
+            expected_trip_wear = round(2.0 * expected_stress, 6)
             trip1_sched = await svc.schedule_goal(trip1["id"])
             trip1_done = await svc.process_due_operations(
                 trip1_sched["result"]["scheduled_end_minute"], commit=True
@@ -331,7 +339,7 @@ def test_hand_cart_is_tracked_worn_and_repaired_for_logistics(tmp_path):
             assert trip1_done["goals_verified"] == [trip1["id"]]
             state = await eq.get_state(1, "hand_cart", 1)
             assert state.status == "operational"
-            assert abs(float(state.condition) - 98.0) < 1e-6
+            assert abs(float(state.condition) - (100.0 - expected_trip_wear)) < 1e-5
             assert state.use_count == 1
             # Consume the delivered coal so the next 100 kg goal really has to
             # haul fresh coal from the distant deposit with the hand cart.
@@ -382,7 +390,7 @@ def test_hand_cart_is_tracked_worn_and_repaired_for_logistics(tmp_path):
             assert trip2_done["goals_failed"] == []
             final = await eq.get_state(1, "hand_cart", 1)
             assert final.status == "operational"
-            assert abs(float(final.condition) - 98.0) < 1e-6  # repaired 100, then trip
+            assert abs(float(final.condition) - (100.0 - expected_trip_wear)) < 1e-5
             assert final.repair_count == 1
             assert final.use_count == 3
             assert final.failure_count == 1
