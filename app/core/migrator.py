@@ -325,6 +325,13 @@ async def _logistics_economics_columns(conn: AsyncConnection) -> None:
     ))
 
 
+async def _logistics_insurance_column(conn: AsyncConnection) -> None:
+    """Add the optional cargo-insurance premium term to warehouses (Stage 37)."""
+    await add_column_if_missing(
+        conn, "warehouses", "insurance_fee_per_kg", "FLOAT"
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "performance_indexes", _performance_indexes),
     Migration(2, "seed_personal_goals", _seed_personal_goals),
@@ -336,6 +343,8 @@ MIGRATIONS: tuple[Migration, ...] = (
               _human_culture_profession_columns),
     Migration(8, "logistics_economics_columns",
               _logistics_economics_columns),
+    Migration(9, "logistics_insurance_column",
+              _logistics_insurance_column),
 )
 
 

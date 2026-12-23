@@ -123,8 +123,8 @@ python run.py
 - `GET /api/world/personal-goals/weights` - Registered personal-goal weight vectors with normalization, endpoint and monotone evidence-saturation calibration checks
 - `GET /api/world/equipment/reliability` - Reference-vs-observed equipment reliability calibration (uses, failures, repairs, normalized wear and calibration ratio per tracked type)
 - `GET /api/world/terrain` - Terrain classes and registered rolling-resistance multipliers for all real regions
-- `POST /api/world/warehouses/terms` - Configure regional warehouse ownership/stewardship (`controller` or `human`) and storage/handling fee terms
-- `GET /api/world/logistics/economics` - Ledger totals for porter/teamster wages, warehouse handling/storage fees and pack-animal feed
+- `POST /api/world/warehouses/terms` - Configure regional warehouse ownership/stewardship (`controller` or `human`) and storage/handling/insurance fee terms
+- `GET /api/world/logistics/economics` - Ledger totals for porter/teamster wages, warehouse handling/storage/insurance fees, spoilage losses and pack-animal feed
 - `GET /api/world/production/processes` - Scientific process registry with validation and mass balances
 - `GET /api/world/production/processes/{id}` - One process definition with inputs/outputs, limits, sources and mass balance
 - `GET /api/world/production/actions?kind=&detail=coarse|fine` - Atomic operation vocabulary and hybrid-depth expansion
@@ -1110,10 +1110,35 @@ carbon and LHV than blast-furnace gas; sensible-heat arithmetic, furnace
 efficiency/recovery identities, 100 kg linearity and BOF net-heat consistency;
 API fields and registration of all 31 new parameters with units and sources.
 
-## Stage 37+ — remaining future directions
+## Stage 37: warehouse insurance, storage accrual and cargo spoilage
 
-Explicit road construction and DEM terrain, daily storage accrual/insurance/
-spoilage, pack-animal veterinary care/feed between trips,
+- **Insurance**: `warehouses.insurance_fee_per_kg` (migration 9
+  `logistics_insurance_column`) is an opt-in premium term; `warehouse_fee_terms`
+  falls back to `logistics.warehouse_insurance_fee_kg_per_kg` (0.0 by default,
+  so existing warehouses pay nothing). Intake charges `basis_kg x rate` once
+  through the ledger as `logistics_insurance_fee` to the warehouse owner.
+- **Storage accrual**: a later leg lifting staged cargo pays for the days held
+  beyond the 7 prepaid storage days, based on the actual interval between the
+  previous delivery and dispatch (`storage_overstay`).
+- **Spoilage**: stored `food`, `grain`, `wild_game` and `fish` decay with
+  registered half-lives (14/180/3/2 days); the lost fraction is
+  `1 - 0.5^(days/half_life)` and is consumed from the staging warehouse account
+  via `LedgerService.consume` (`purpose=spoilage`), reducing the dispatched
+  quantity. Metals, minerals, timber, fibre and water do not spoil. Totals and
+  history are kept in `warehouse.extra_data`; `GET /api/world/logistics/economics`
+  reports insurance fees and spoilage from actual ledger transactions.
+
+Stage 37 tests (`tests/test_stage37.py`, 3 tests): parameters and idempotent
+migration 9; half-lives/fractions and default-vs-explicit insurance;
+a real 5 kg food flow through a staging warehouse charging handling, prepaid
+storage and insurance on intake, then overstay plus 52.4% spoilage on a later
+leg, with an empty warehouse account, reduced shipment, aggregated economics and
+a balanced ledger with unchanged genesis.
+
+## Stage 38+ — remaining future directions
+
+Explicit road construction and DEM terrain, daily storage accrual (currently
+settled at dispatch), pack-animal veterinary care/feed between trips,
 apprenticeship/cultural evolution and further institution/technology chains
 remain future work.
 

@@ -32,6 +32,17 @@ def _round(value: float, digits: int = 6) -> float:
     return round(float(value or 0.0), digits)
 
 
+#: Stored resources whose shelf life is modelled, mapped to their
+#: half-life parameter. Resources not listed here do not spoil in storage
+#: (metals, minerals, timber, fibre, water).
+SPOILAGE_HALF_LIFE_KEYS: dict[str, str] = {
+    "food": "logistics.spoilage_half_life_days_food",
+    "grain": "logistics.spoilage_half_life_days_grain",
+    "wild_game": "logistics.spoilage_half_life_days_wild_game",
+    "fish": "logistics.spoilage_half_life_days_fish",
+}
+
+
 class LogisticsService:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -45,7 +56,8 @@ class LogisticsService:
                                       owner_human_id: int | None = None,
                                       fee_resource: str = "food",
                                       storage_fee_per_kg_day: float | None = None,
-                                      handling_fee_per_kg: float | None = None
+                                      handling_fee_per_kg: float | None = None,
+                                      insurance_fee_per_kg: float | None = None
                                       ) -> Warehouse:
         if region_id is None:
             raise LogisticsError("Destination region is required for a warehouse")
@@ -72,6 +84,7 @@ class LogisticsService:
             fee_resource=str(fee_resource or "food")[:40],
             storage_fee_per_kg_day=storage_fee_per_kg_day,
             handling_fee_per_kg=handling_fee_per_kg,
+            insurance_fee_per_kg=insurance_fee_per_kg,
             extra_data={"fee_history": [], "fee_totals": {}},
         )
         self.session.add(warehouse)
@@ -84,6 +97,7 @@ class LogisticsService:
                                   fee_resource: str = "food",
                                   storage_fee_per_kg_day: float | None = None,
                                   handling_fee_per_kg: float | None = None,
+                                  insurance_fee_per_kg: float | None = None,
                                   name: str | None = None,
                                   minute: int | None = None) -> dict:
         """Configure ownership/stewardship and service fee terms of a regional
@@ -105,6 +119,7 @@ class LogisticsService:
         for label, value in (
             ("storage_fee_per_kg_day", storage_fee_per_kg_day),
             ("handling_fee_per_kg", handling_fee_per_kg),
+            ("insurance_fee_per_kg", insurance_fee_per_kg),
         ):
             if value is not None and float(value) < 0:
                 raise LogisticsError(f"{label} cannot be negative")
@@ -124,6 +139,10 @@ class LogisticsService:
             round(float(handling_fee_per_kg), 8)
             if handling_fee_per_kg is not None else None
         )
+        warehouse.insurance_fee_per_kg = (
+            round(float(insurance_fee_per_kg), 8)
+            if insurance_fee_per_kg is not None else None
+        )
         extra = dict(warehouse.extra_data or {})
         extra["terms_updated_minute"] = minute
         extra["terms_updated_by_controller"] = int(controller_agent_id)
@@ -131,6 +150,18 @@ class LogisticsService:
         flag_modified(warehouse, "extra_data")
         await self.session.flush()
         return await self.serialize_warehouse(warehouse)
+
+    def spoilage_half_life_days(self, resource: str) -> float:
+        """Registered shelf-life half-life for a stored resource (0 = stable)."""
+        key = SPOILAGE_HALF_LIFE_KEYS.get(str(resource))
+        return float(param(key)) if key else 0.0
+
+    def spoilage_fraction(self, resource: str, days: float) -> float:
+        """Fraction lost after `days` of storage from an exponential decay."""
+        half_life = self.spoilage_half_life_days(resource)
+        if half_life <= 0 or float(days) <= 0:
+            return 0.0
+        return 1.0 - 0.5 ** (float(days) / half_life)
 
     def warehouse_fee_terms(self, warehouse: Warehouse) -> dict:
         storage_rate = (
@@ -143,6 +174,11 @@ class LogisticsService:
             if warehouse.handling_fee_per_kg is not None
             else float(param("logistics.warehouse_handling_fee_kg_per_kg"))
         )
+        insurance_rate = (
+            float(warehouse.insurance_fee_per_kg)
+            if warehouse.insurance_fee_per_kg is not None
+            else float(param("logistics.warehouse_insurance_fee_kg_per_kg"))
+        )
         included_days = float(
             param("logistics.warehouse_storage_included_days")
         )
@@ -153,10 +189,12 @@ class LogisticsService:
             "fee_resource": warehouse.fee_resource or "food",
             "storage_fee_per_kg_day": storage_rate,
             "handling_fee_per_kg": handling_rate,
+            "insurance_fee_per_kg": insurance_rate,
             "storage_included_days": included_days,
             "rate_overrides": {
                 "storage_fee_per_kg_day": warehouse.storage_fee_per_kg_day,
                 "handling_fee_per_kg": warehouse.handling_fee_per_kg,
+                "insurance_fee_per_kg": warehouse.insurance_fee_per_kg,
             },
         }
 
@@ -232,6 +270,7 @@ class LogisticsService:
         resource = planned["fee_resource"]
         owner_account: Account = planned["owner_account"]
         kind = ("logistics_handling_fee" if fee_type == "handling"
+                else "logistics_insurance_fee" if fee_type == "insurance"
                 else "logistics_storage_fee")
         tx_ids: list[int] = []
         payments: list[dict] = []
@@ -596,8 +635,10 @@ class LogisticsService:
             "in_transit", shipment.id, resource, unit
         )
         # A later leg lifting cargo from a staging warehouse pays any storage
-        # fee accrued beyond the prepaid included days.
+        # fee accrued beyond the prepaid included days and loses perishable
+        # cargo to spoilage during storage.
         overstay_prepared = None
+        spoilage_record = None
         if leg_index > 1 and source_warehouse_id is not None:
             staging = await self.session.get(Warehouse, int(source_warehouse_id))
             previous = (await self.session.execute(
@@ -634,6 +675,64 @@ class LogisticsService:
                         "elapsed_days": round(elapsed_days, 4),
                         "overstay_days": round(overstay_days, 4),
                         "prepaid_days": float(terms["storage_included_days"]),
+                    }
+                fraction = self.spoilage_fraction(resource, elapsed_days)
+                spoiled = _round(quantity * fraction, 9)
+                if spoiled > EPS:
+                    consumed: list[dict] = []
+                    left = spoiled
+                    for acc in source_accounts:
+                        if left <= EPS:
+                            break
+                        take = min(left, float(acc.balance or 0.0))
+                        if take <= EPS:
+                            continue
+                        tx = await self.ledger.consume(
+                            acc.id, take,
+                            description=(
+                                f"Spoilage of shipment #{shipment.id} after "
+                                f"{elapsed_days:.2f} stored days at warehouse "
+                                f"#{staging.id}: {take} {unit} {resource}"
+                            ),
+                            sim_minute=int(minute),
+                            initiator_agent_id=initiator_agent_id,
+                        )
+                        tx.meta = {
+                            **dict(tx.meta or {}),
+                            "shipment_id": shipment.id,
+                            "warehouse_id": staging.id,
+                            "controller_agent_id": shipment.controller_agent_id,
+                            "resource": resource,
+                            "purpose": "spoilage",
+                            "spoiled_amount": _round(take, 6),
+                            "stored_days": round(elapsed_days, 4),
+                            "half_life_days": self.spoilage_half_life_days(resource),
+                            "spoilage_fraction": round(fraction, 6),
+                            "account_id": acc.id,
+                            "owner_type": acc.owner_type,
+                            "owner_id": acc.owner_id,
+                        }
+                        consumed.append({
+                            "account_id": acc.id,
+                            "amount": _round(take, 9),
+                            "transaction_id": tx.id,
+                        })
+                        left -= take
+                    if left > 1e-7:
+                        raise LogisticsError(
+                            f"Could not consume {left} spoiled {resource} from "
+                            f"staging warehouse #{staging.id}"
+                        )
+                    quantity = _round(max(0.0, quantity - spoiled), 9)
+                    spoilage_record = {
+                        "resource": resource,
+                        "unit": unit,
+                        "amount": spoiled,
+                        "fraction": round(fraction, 6),
+                        "stored_days": round(elapsed_days, 4),
+                        "half_life_days": self.spoilage_half_life_days(resource),
+                        "warehouse_id": staging.id,
+                        "consumed": consumed,
                     }
         remaining = quantity
         dispatch_txs: list[int] = []
@@ -700,6 +799,36 @@ class LogisticsService:
             )
         shipment.status = "in_transit"
         shipment.started_minute = int(minute)
+        if spoilage_record is not None:
+            original_quantity = _round(quantity + float(spoilage_record["amount"]), 9)
+            shipment.mass_kg = _round(
+                float(shipment.mass_kg or 0.0) * quantity / original_quantity
+                if original_quantity > EPS else 0.0,
+                6,
+            )
+            shipment.quantity = quantity
+            staging = await self.session.get(
+                Warehouse, int(spoilage_record["warehouse_id"])
+            )
+            if staging is not None:
+                wh_extra = dict(staging.extra_data or {})
+                totals = dict(wh_extra.get("spoilage_totals") or {})
+                totals[resource] = _round(
+                    float(totals.get(resource) or 0.0)
+                    + float(spoilage_record["amount"]), 6
+                )
+                wh_extra["spoilage_totals"] = totals
+                history = list(wh_extra.get("spoilage_history") or [])
+                history.append({
+                    "minute": int(minute),
+                    "shipment_id": shipment.id,
+                    "resource": resource,
+                    "amount": float(spoilage_record["amount"]),
+                    "stored_days": spoilage_record["stored_days"],
+                })
+                wh_extra["spoilage_history"] = history[-100:]
+                staging.extra_data = wh_extra
+                flag_modified(staging, "extra_data")
         extra = dict(shipment.extra_data or {})
         extra.update({
             "dispatch_transaction_ids": dispatch_txs,
@@ -709,6 +838,8 @@ class LogisticsService:
         })
         if overstay_fee is not None:
             extra["overstay_fee"] = overstay_fee
+        if spoilage_record is not None:
+            extra["spoilage"] = spoilage_record
         shipment.extra_data = extra
         flag_modified(shipment, "extra_data")
         self.session.add(EventLog(
@@ -750,6 +881,7 @@ class LogisticsService:
             "legs_total": legs_total,
             "route_id": route_id,
             "overstay_fee": overstay_fee,
+            "spoilage": spoilage_record,
         }
 
     async def deliver(self, shipment: LogisticsShipment, minute: int,
@@ -806,6 +938,9 @@ class LogisticsService:
             basis_kg * float(terms["storage_fee_per_kg_day"])
             * float(terms["storage_included_days"]), 6
         )
+        insurance_amount = _round(
+            basis_kg * float(terms["insurance_fee_per_kg"]), 6
+        )
         fee_plan: list[tuple[str, float, float, dict | None]] = []
         if handling_amount > EPS:
             fee_plan.append((
@@ -816,6 +951,11 @@ class LogisticsService:
             fee_plan.append((
                 "storage", basis_kg, float(terms["storage_fee_per_kg_day"]),
                 await self._plan_fee_payment(warehouse, storage_amount),
+            ))
+        if insurance_amount > EPS:
+            fee_plan.append((
+                "insurance", basis_kg, float(terms["insurance_fee_per_kg"]),
+                await self._plan_fee_payment(warehouse, insurance_amount),
             ))
         tx = await self.ledger.transfer(
             in_acc.id, dest_acc.id, quantity, kind="logistics_delivery",
@@ -853,6 +993,13 @@ class LogisticsService:
             if fee_type == "storage":
                 extra_meta["prepaid_days"] = float(
                     terms["storage_included_days"]
+                )
+            if fee_type == "insurance":
+                extra_meta["coverage_days"] = float(
+                    terms["storage_included_days"]
+                )
+                extra_meta["insurance_basis"] = (
+                    "premium per kg stored; no actuarial loss model"
                 )
             fee_records.append(await self._execute_fee_payment(
                 shipment, warehouse, fee_type, fee_basis, fee_rate,
@@ -1259,6 +1406,7 @@ class LogisticsService:
             "fee_resource": warehouse.fee_resource or "food",
             "storage_fee_per_kg_day": terms["storage_fee_per_kg_day"],
             "handling_fee_per_kg": terms["handling_fee_per_kg"],
+            "insurance_fee_per_kg": terms["insurance_fee_per_kg"],
             "storage_included_days": terms["storage_included_days"],
             "fees_collected": extra.get("fee_totals") or {},
             "stock": stock,
@@ -1295,7 +1443,7 @@ class LogisticsService:
         from app.models.models import LedgerTransaction
         kinds = (
             "logistics_wage", "logistics_handling_fee",
-            "logistics_storage_fee",
+            "logistics_storage_fee", "logistics_insurance_fee",
         )
         rows = list((await self.session.execute(
             select(LedgerTransaction).where(
@@ -1308,6 +1456,7 @@ class LogisticsService:
             for kind in kinds
         }
         pack_feed = {"transactions": 0, "total_grain_kg": 0.0}
+        spoilage = {"transactions": 0, "by_resource": {}}
         wage_by_role: dict[str, float] = {}
         feed_rows = list((await self.session.execute(
             select(LedgerTransaction).where(
@@ -1339,6 +1488,18 @@ class LogisticsService:
                 )
         for tx in feed_rows:
             meta = tx.meta or {}
+            if meta.get("purpose") == "spoilage":
+                if (controller_agent_id is not None
+                        and int(meta.get("controller_agent_id") or -1)
+                        != int(controller_agent_id)):
+                    continue
+                resource = str(meta.get("resource") or "food")
+                spoilage["transactions"] += 1
+                spoilage["by_resource"][resource] = _round(
+                    float(spoilage["by_resource"].get(resource) or 0.0)
+                    + float(meta.get("spoiled_amount") or 0.0), 6
+                )
+                continue
             if meta.get("purpose") != "pack_animal_feed":
                 continue
             if (controller_agent_id is not None
@@ -1355,10 +1516,12 @@ class LogisticsService:
             "by_kind": by_kind,
             "wages_by_role": dict(sorted(wage_by_role.items())),
             "pack_animal_feed": pack_feed,
+            "spoilage": spoilage,
             "note": (
                 "Totals are sums of actual ledger transactions: wages paid to "
-                "porters/teamsters, warehouse handling/storage fees paid to "
-                "owners, and grain consumed as pack-animal feed."
+                "porters/teamsters, warehouse handling/storage/insurance fees "
+                "paid to owners, grain consumed as pack-animal feed, and "
+                "perishable cargo lost to spoilage (consumed, not transferred)."
             ),
         }
 

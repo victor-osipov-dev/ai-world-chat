@@ -79,7 +79,7 @@ async def _transfer_deposit_to_human(s, region_id, resource, amount, human_id):
 
 
 def test_stage32_parameters_models_and_migration(tmp_path):
-    assert len(PARAMETERS) == 502
+    assert len(PARAMETERS) == 507
     groups = by_group()
     assert len(groups["culture"]) == 6
     assert len(groups["information"]) == 6

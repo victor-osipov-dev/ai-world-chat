@@ -21,7 +21,7 @@ def run(coro):
 
 
 def test_goal_weights_registered_and_calibrated():
-    assert len(PARAMETERS) == 502
+    assert len(PARAMETERS) == 507
     goals = by_group()["goals"]
     assert len(goals) == 11
     for row in goals:

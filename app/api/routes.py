@@ -248,6 +248,7 @@ class WarehouseTermsRequest(BaseModel):
     fee_resource: str = "food"
     storage_fee_per_kg_day: float | None = None
     handling_fee_per_kg: float | None = None
+    insurance_fee_per_kg: float | None = None
     name: str | None = None
     minute: int | None = None
 
@@ -1070,6 +1071,7 @@ async def world_warehouse_terms(req: WarehouseTermsRequest,
             fee_resource=req.fee_resource,
             storage_fee_per_kg_day=req.storage_fee_per_kg_day,
             handling_fee_per_kg=req.handling_fee_per_kg,
+            insurance_fee_per_kg=req.insurance_fee_per_kg,
             name=req.name, minute=req.minute,
         )
     except LogisticsError as exc:

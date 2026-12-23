@@ -104,7 +104,7 @@ def test_thermodynamics_api_exposes_mixtures_and_recovery():
 
     run(scenario())
 
-    assert len(PARAMETERS) == 502
+    assert len(PARAMETERS) == 507
     thermo = by_group().get("thermo") or []
     keys = {row["key"] for row in thermo}
     for species in ("co", "co2", "h2", "ch4", "n2"):

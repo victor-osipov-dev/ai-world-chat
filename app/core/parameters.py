@@ -2610,6 +2610,41 @@ PARAMETERS["logistics.warehouse_storage_included_days"] = _p(
     "Days of storage prepaid at warehouse intake.",
     "logistics",
 )
+PARAMETERS["logistics.warehouse_insurance_fee_kg_per_kg"] = _p(
+    "logistics.warehouse_insurance_fee_kg_per_kg", 0.0, "kg food/kg",
+    "Default cargo-insurance premium per kg stored. 0 by default: insurance is "
+    "an opt-in warehouse term, and no actuarial loss data exists, so any "
+    "positive premium is a low-confidence policy value, not a measured rate.",
+    "Default optional insurance premium per kg of warehouse cargo.",
+    "logistics",
+)
+PARAMETERS["logistics.spoilage_half_life_days_food"] = _p(
+    "logistics.spoilage_half_life_days_food", 14.0, "days",
+    "Mixed prepared food keeps roughly 1-4 weeks unrefrigerated; a 14-day "
+    "half-life is a low-confidence nominal.",
+    "Half-life of stored mixed food.",
+    "logistics",
+)
+PARAMETERS["logistics.spoilage_half_life_days_grain"] = _p(
+    "logistics.spoilage_half_life_days_grain", 180.0, "days",
+    "Dry grain stores for months (FAO post-harvest guidance: 6-12 months at "
+    "low moisture); 180-day half-life nominal.",
+    "Half-life of stored dry grain.",
+    "logistics",
+)
+PARAMETERS["logistics.spoilage_half_life_days_wild_game"] = _p(
+    "logistics.spoilage_half_life_days_wild_game", 3.0, "days",
+    "Fresh meat without refrigeration spoils within days (USDA cold-chain "
+    "guidance); 3-day half-life nominal.",
+    "Half-life of stored fresh meat.",
+    "logistics",
+)
+PARAMETERS["logistics.spoilage_half_life_days_fish"] = _p(
+    "logistics.spoilage_half_life_days_fish", 2.0, "days",
+    "Fresh fish spoils faster than meat (USDA); 2-day half-life nominal.",
+    "Half-life of stored fresh fish.",
+    "logistics",
+)
 
 
 def get(key: str):
