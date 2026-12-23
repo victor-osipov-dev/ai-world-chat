@@ -1135,7 +1135,34 @@ storage and insurance on intake, then overstay plus 52.4% spoilage on a later
 leg, with an empty warehouse account, reduced shipment, aggregated economics and
 a balanced ledger with unchanged genesis.
 
-## Stage 38+ — remaining future directions
+## Stage 38: resumable long-running simulations
+
+`scripts/run_resumable_simulation.py` keeps a run on disk instead of deleting a
+temporary database, so a long simulation can be stopped, inspected, updated and
+continued from the same world minute:
+
+```bash
+python scripts/run_resumable_simulation.py --init --humans 100 --agents 2
+python scripts/run_resumable_simulation.py --days 5 --chunk-days 1
+python scripts/run_resumable_simulation.py --status
+```
+
+Each run directory (`data/runs/<name>/`) holds `world.db` (the complete world
+state), `state.json` (config, current minute, chunk history), `events.jsonl`
+(append-only metrics per chunk with the git commit that produced it),
+`report.md` and `world.lock`. Every chunk is a checkpoint: `advance_clock` runs,
+the session commits, metrics are appended and the state file is replaced
+atomically. Re-initializing an existing run is refused, and a lock file blocks
+two processes from advancing the same run (`--force` clears a stale lock). The
+database is a normal world DB, so the web app can be pointed at it with
+`DATABASE_URL` to watch or steer agents while the run is paused.
+
+Stage 38 tests (`tests/test_stage38.py`, 1 test): initialize a 2-human run,
+refuse re-initialization, advance one day, refuse while locked, resume the next
+chunk from the saved minute, and verify the state file, event journal, report
+and status reader.
+
+## Stage 39+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently
 settled at dispatch), pack-animal veterinary care/feed between trips,
