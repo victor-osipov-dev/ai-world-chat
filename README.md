@@ -109,7 +109,7 @@ python run.py
 - `POST /api/world/markets/orders/{id}/cancel` - Cancel an open order and release its escrow (body: `{"agent_id": 1}`)
 - `GET /api/world/news` / `POST /api/world/news` - List or publish news (body: `{"headline": "...", "resource_type": "food", "sentiment": -1, "magnitude": -0.3, "expires_days": 7}`)
 - `GET /api/world/equipment` - Per-unit equipment condition (0-100), `unit_index`/`unit_key`, status, wear/use counts, breakdowns, repairs and service timestamps (optional `?controller_agent_id=`)
-- `GET /api/world/thermodynamics` - Explicit gas-species inventory, BOF carbon/off-gas/mass balance, calcination heat demand and air-separation gas accounting
+- `GET /api/world/thermodynamics` - Explicit gas-species inventory, BOF carbon/off-gas/mass balance, calcination heat demand and air-separation gas accounting, plus fuel-gas mixture compositions/LHV, sensible-heat furnace balances at a nominal efficiency and heat-recovery potential
 - `GET /api/world/events` - Controller event journal with `pending`/`processed`/`all` filter, event type, pagination, pending/processed totals, pending counts by event type/priority and time span (omit `controller_agent_id` for all controllers); events expose `priority`/`priority_label`/`dedup_key`
 - `GET /api/world/events/queue` - Priority/deduplicated pending queue grouped by entity (controller, event type, dedup key) with occurrence counts, minute spans, omitted-group summary and priority/entity breakdowns
 - `GET /api/world/events/stream` - Server-Sent Events stream pushing the grouped pending queue (`text/event-stream`) to the UI journal
@@ -1079,12 +1079,43 @@ breakdown and `repair:pack_animal`; human-owned warehouse with explicit
 storage/handling terms paying another controller's human, porter wage,
 economics summary, unknown vehicle rejection and terrain-weighted path cost.
 
-## Stage 36+ — remaining future directions
+## Stage 36: explicit gas mixtures, sensible heat, furnace efficiency and recovery
 
-Gas mixtures, furnace sensible heat/efficiency, explicit road construction and
-DEM terrain, daily storage accrual/insurance/spoilage, pack-animal veterinary
-care/feed between trips, apprenticeship/cultural evolution and further
-institution/technology chains remain future work.
+- **Mixture compositions**: `ThermoService.gas_mixture(name)` resolves the four
+  lumped byproduct gases (`coke_oven_gas`, `blast_furnace_gas`,
+  `bloomery_exhaust`, `charcoal_volatiles`) into CO/CO2/H2/CH4/N2 mole
+  fractions registered as `thermo.<gas>_mole_fraction_<species>` from
+  representative published analyses. Mass fractions, mixture molar mass,
+  carbon fraction and LHV are derived from standard molar masses and species
+  heating values (`thermo.h2_lhv_mj_per_kg=120`,
+  `thermo.ch4_lhv_mj_per_kg=50`, `thermo.co_lhv_mj_per_kg=10.1`), not measured
+  plant data.
+- **Sensible heat and furnace balances**: `sensible_heat(mass, cp, dT)` uses
+  mean heat capacities for flue gas, steel, slag, limestone and quicklime.
+  `calcination_furnace_balance` sums reaction enthalpy, charge and product
+  sensible heat to the 900 C kiln temperature, divides by
+  `thermo.furnace_thermal_efficiency=0.45`, and subtracts recuperated off-gas
+  sensible heat (temperature drop to 200 C times
+  `thermo.heat_recovery_fraction=0.25`). `bof_thermal_balance` compares
+  carbon-oxidation enthalpy (9200 kJ/kg C to CO, 32760 kJ/kg C to CO2) with
+  steel/slag/off-gas sensible heat at 1650 C and states explicitly that
+  Si/Mn/Fe oxidation is not modelled, so a negative net does not imply the
+  real converter is not autogenous.
+- **API**: `GET /api/world/thermodynamics` now includes `gas_mixtures`,
+  `bof_thermal`, `calcination_furnace` and `heat_recovery`.
+
+Stage 36 tests (`tests/test_stage36.py`, 3 tests): mixture compositions
+normalize to unit mole and mass fractions with coke-oven gas richer in H2,
+carbon and LHV than blast-furnace gas; sensible-heat arithmetic, furnace
+efficiency/recovery identities, 100 kg linearity and BOF net-heat consistency;
+API fields and registration of all 31 new parameters with units and sources.
+
+## Stage 37+ — remaining future directions
+
+Explicit road construction and DEM terrain, daily storage accrual/insurance/
+spoilage, pack-animal veterinary care/feed between trips,
+apprenticeship/cultural evolution and further institution/technology chains
+remain future work.
 
 ## Agent Topics
 

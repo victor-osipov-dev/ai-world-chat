@@ -1516,6 +1516,211 @@ PARAMETERS: dict[str, Parameter] = {
         "Residual carbon content of BOF crude steel.",
         "thermo",
     ),
+
+    # ---------- Stage 36: gas mixtures, sensible heat, efficiency, recovery ----------
+    # Representative dry-gas volumetric analyses. Ranges are documented in the
+    # source text; each value is a low-confidence nominal within the range.
+    "thermo.coke_oven_gas_mole_fraction_h2": _p(
+        "thermo.coke_oven_gas_mole_fraction_h2", 0.58, "mole fraction",
+        "Typical by-product coke-oven gas: H2 55-60 vol% (worldsteel/cokemaking "
+        "gas analyses).",
+        "Hydrogen share of coke-oven gas by volume.",
+        "thermo",
+    ),
+    "thermo.coke_oven_gas_mole_fraction_ch4": _p(
+        "thermo.coke_oven_gas_mole_fraction_ch4", 0.26, "mole fraction",
+        "Typical coke-oven gas: CH4 23-27 vol%.",
+        "Methane share of coke-oven gas by volume.",
+        "thermo",
+    ),
+    "thermo.coke_oven_gas_mole_fraction_co": _p(
+        "thermo.coke_oven_gas_mole_fraction_co", 0.06, "mole fraction",
+        "Typical coke-oven gas: CO 5-7 vol%.",
+        "Carbon-monoxide share of coke-oven gas by volume.",
+        "thermo",
+    ),
+    "thermo.coke_oven_gas_mole_fraction_co2": _p(
+        "thermo.coke_oven_gas_mole_fraction_co2", 0.02, "mole fraction",
+        "Typical coke-oven gas: CO2 1-3 vol%.",
+        "Carbon-dioxide share of coke-oven gas by volume.",
+        "thermo",
+    ),
+    "thermo.coke_oven_gas_mole_fraction_n2": _p(
+        "thermo.coke_oven_gas_mole_fraction_n2", 0.08, "mole fraction",
+        "Typical coke-oven gas: N2 3-8 vol%.",
+        "Nitrogen share of coke-oven gas by volume.",
+        "thermo",
+    ),
+    "thermo.blast_furnace_gas_mole_fraction_co": _p(
+        "thermo.blast_furnace_gas_mole_fraction_co", 0.22, "mole fraction",
+        "Typical blast-furnace top gas: CO 20-25 vol%.",
+        "Carbon-monoxide share of blast-furnace gas by volume.",
+        "thermo",
+    ),
+    "thermo.blast_furnace_gas_mole_fraction_co2": _p(
+        "thermo.blast_furnace_gas_mole_fraction_co2", 0.20, "mole fraction",
+        "Typical blast-furnace top gas: CO2 17-22 vol%.",
+        "Carbon-dioxide share of blast-furnace gas by volume.",
+        "thermo",
+    ),
+    "thermo.blast_furnace_gas_mole_fraction_h2": _p(
+        "thermo.blast_furnace_gas_mole_fraction_h2", 0.03, "mole fraction",
+        "Typical blast-furnace top gas: H2 2-4 vol%.",
+        "Hydrogen share of blast-furnace gas by volume.",
+        "thermo",
+    ),
+    "thermo.blast_furnace_gas_mole_fraction_n2": _p(
+        "thermo.blast_furnace_gas_mole_fraction_n2", 0.55, "mole fraction",
+        "Typical blast-furnace top gas: N2 50-55 vol% (hot blast nitrogen).",
+        "Nitrogen share of blast-furnace gas by volume.",
+        "thermo",
+    ),
+    "thermo.bloomery_exhaust_mole_fraction_co": _p(
+        "thermo.bloomery_exhaust_mole_fraction_co", 0.10, "mole fraction",
+        "Experimental bloomery off-gas is highly variable; CO 5-15 vol% "
+        "nominal (archaeometallurgy furnace runs, low confidence).",
+        "Carbon-monoxide share of bloomery exhaust by volume.",
+        "thermo",
+    ),
+    "thermo.bloomery_exhaust_mole_fraction_co2": _p(
+        "thermo.bloomery_exhaust_mole_fraction_co2", 0.16, "mole fraction",
+        "Experimental bloomery off-gas: CO2 10-20 vol% nominal (low confidence).",
+        "Carbon-dioxide share of bloomery exhaust by volume.",
+        "thermo",
+    ),
+    "thermo.bloomery_exhaust_mole_fraction_h2": _p(
+        "thermo.bloomery_exhaust_mole_fraction_h2", 0.02, "mole fraction",
+        "Experimental bloomery off-gas: H2 ~1-3 vol% from charcoal volatiles "
+        "and moisture (low confidence).",
+        "Hydrogen share of bloomery exhaust by volume.",
+        "thermo",
+    ),
+    "thermo.bloomery_exhaust_mole_fraction_n2": _p(
+        "thermo.bloomery_exhaust_mole_fraction_n2", 0.72, "mole fraction",
+        "Bloomery off-gas is mostly nitrogen from combustion air (low confidence).",
+        "Nitrogen share of bloomery exhaust by volume.",
+        "thermo",
+    ),
+    "thermo.charcoal_volatiles_mole_fraction_co": _p(
+        "thermo.charcoal_volatiles_mole_fraction_co", 0.28, "mole fraction",
+        "Charcoal retort pyrolysis gas: CO 20-35 vol% (highly variable feedstock, "
+        "low confidence).",
+        "Carbon-monoxide share of charcoal volatiles by volume.",
+        "thermo",
+    ),
+    "thermo.charcoal_volatiles_mole_fraction_co2": _p(
+        "thermo.charcoal_volatiles_mole_fraction_co2", 0.22, "mole fraction",
+        "Charcoal retort pyrolysis gas: CO2 15-30 vol% (low confidence).",
+        "Carbon-dioxide share of charcoal volatiles by volume.",
+        "thermo",
+    ),
+    "thermo.charcoal_volatiles_mole_fraction_ch4": _p(
+        "thermo.charcoal_volatiles_mole_fraction_ch4", 0.12, "mole fraction",
+        "Charcoal retort pyrolysis gas: CH4 8-18 vol% (low confidence).",
+        "Methane share of charcoal volatiles by volume.",
+        "thermo",
+    ),
+    "thermo.charcoal_volatiles_mole_fraction_h2": _p(
+        "thermo.charcoal_volatiles_mole_fraction_h2", 0.28, "mole fraction",
+        "Charcoal retort pyrolysis gas: H2 20-35 vol% (low confidence).",
+        "Hydrogen share of charcoal volatiles by volume.",
+        "thermo",
+    ),
+    "thermo.charcoal_volatiles_mole_fraction_n2": _p(
+        "thermo.charcoal_volatiles_mole_fraction_n2", 0.10, "mole fraction",
+        "Charcoal retort pyrolysis gas: N2 ~5-10 vol% (low confidence).",
+        "Nitrogen share of charcoal volatiles by volume.",
+        "thermo",
+    ),
+    "thermo.h2_lhv_mj_per_kg": _p(
+        "thermo.h2_lhv_mj_per_kg", 120.0, "MJ/kg H2",
+        "Lower heating value of hydrogen 119.96 MJ/kg (NIST Chemistry WebBook: "
+        "241.8 kJ/mol H2O liquid basis, 2.016 kg/kmol).",
+        "Theoretical chemical energy of H2 in a fuel-gas mixture.",
+        "thermo",
+    ),
+    "thermo.ch4_lhv_mj_per_kg": _p(
+        "thermo.ch4_lhv_mj_per_kg", 50.0, "MJ/kg CH4",
+        "Lower heating value of methane 50.0 MJ/kg (NIST Chemistry WebBook: "
+        "802.3 kJ/mol full combustion, 16.043 kg/kmol).",
+        "Theoretical chemical energy of CH4 in a fuel-gas mixture.",
+        "thermo",
+    ),
+    "thermo.carbon_to_co_kj_per_kg_c": _p(
+        "thermo.carbon_to_co_kj_per_kg_c", 9200.0, "kJ/kg C",
+        "C + 1/2 O2 -> CO enthalpy -110.5 kJ/mol (CRC/NIST); "
+        "110.5 / 0.012011 = 9200 kJ/kg C.",
+        "Heat released when carbon oxidizes to CO.",
+        "thermo",
+    ),
+    "thermo.carbon_to_co2_kj_per_kg_c": _p(
+        "thermo.carbon_to_co2_kj_per_kg_c", 32760.0, "kJ/kg C",
+        "C + O2 -> CO2 enthalpy -393.5 kJ/mol (CRC/NIST); "
+        "393.5 / 0.012011 = 32760 kJ/kg C.",
+        "Heat released when carbon oxidizes to CO2.",
+        "thermo",
+    ),
+    "thermo.cp_flue_gas_kj_per_kg_k": _p(
+        "thermo.cp_flue_gas_kj_per_kg_k", 1.05, "kJ/(kg.K)",
+        "Mean specific heat of N2/CO2/H2O flue gas over 20-1000 C is ~1.0-1.2 "
+        "kJ/(kg.K) (NIST Shomate data); 1.05 used.",
+        "Specific heat capacity used for off-gas sensible heat.",
+        "thermo",
+    ),
+    "thermo.cp_steel_kj_per_kg_k": _p(
+        "thermo.cp_steel_kj_per_kg_k", 0.55, "kJ/(kg.K)",
+        "Mean specific heat of iron/steel from 20 C to 1600 C is ~0.50-0.65 "
+        "kJ/(kg.K) (NIST/CRC); 0.55 used.",
+        "Specific heat capacity used for molten steel sensible heat.",
+        "thermo",
+    ),
+    "thermo.cp_slag_kj_per_kg_k": _p(
+        "thermo.cp_slag_kj_per_kg_k", 1.1, "kJ/(kg.K)",
+        "Mean specific heat of molten silicate slag ~1.0-1.2 kJ/(kg.K) "
+        "(metallurgical data); 1.1 used.",
+        "Specific heat capacity used for slag sensible heat.",
+        "thermo",
+    ),
+    "thermo.cp_limestone_kj_per_kg_k": _p(
+        "thermo.cp_limestone_kj_per_kg_k", 0.90, "kJ/(kg.K)",
+        "Specific heat of calcite ~0.84-0.92 kJ/(kg.K) (CRC Handbook); 0.90 used.",
+        "Specific heat capacity used for limestone charge heating.",
+        "thermo",
+    ),
+    "thermo.cp_quicklime_kj_per_kg_k": _p(
+        "thermo.cp_quicklime_kj_per_kg_k", 0.85, "kJ/(kg.K)",
+        "Specific heat of calcium oxide ~0.75-0.90 kJ/(kg.K) (CRC Handbook); "
+        "0.85 used.",
+        "Specific heat capacity used for quicklime product heating.",
+        "thermo",
+    ),
+    "thermo.ambient_temperature_c": _p(
+        "thermo.ambient_temperature_c", 20.0, "degC",
+        "Reference ambient temperature for sensible-heat integration.",
+        "Cold-end temperature of charges and products.",
+        "thermo",
+    ),
+    "thermo.flue_gas_exit_temperature_c": _p(
+        "thermo.flue_gas_exit_temperature_c", 200.0, "degC",
+        "Heat-recovery flue exit above acid dew point ~150 C; 200 C nominal "
+        "for a simple recuperator (low confidence).",
+        "Temperature to which off-gas can be cooled for heat recovery.",
+        "thermo",
+    ),
+    "thermo.furnace_thermal_efficiency": _p(
+        "thermo.furnace_thermal_efficiency", 0.45, "fraction",
+        "Charcoal-fired kiln/furnace useful heat fraction ~30-60%; 45% nominal "
+        "for low-technology firing (low-confidence engineering estimate).",
+        "Fraction of fuel chemical energy delivered as useful process heat.",
+        "thermo",
+    ),
+    "thermo.heat_recovery_fraction": _p(
+        "thermo.heat_recovery_fraction", 0.25, "fraction",
+        "Simple recuperative recovery recovers ~20-30% of off-gas sensible heat; "
+        "25% nominal (low-confidence engineering estimate).",
+        "Fraction of off-gas sensible heat that can be recuperated.",
+        "thermo",
+    ),
     "production.steel_saw_sheet_kg": _p(
         "production.steel_saw_sheet_kg", 0.35, "kg",
         "Steel stock for one workshop steel saw blade/back forged from "

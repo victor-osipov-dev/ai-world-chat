@@ -141,15 +141,15 @@ def test_thermodynamics_api_and_parameter_registration():
         from app.main import app
         assert "/api/world/thermodynamics" in app.openapi()["paths"]
     run(scenario())
-    assert len(PARAMETERS) == 471
+    assert len(PARAMETERS) == 502
     thermo = by_group().get("thermo") or []
     keys = {row["key"] for row in thermo}
-    assert keys == {
+    assert {
         "thermo.co_lhv_mj_per_kg",
         "thermo.caco3_calcination_kj_per_kg",
         "thermo.pig_iron_carbon_fraction",
         "thermo.crude_steel_carbon_fraction",
-    }
+    } <= keys
     for row in thermo:
         assert row["unit"] and row["source"] and row["description"]
     for key in (

@@ -74,6 +74,49 @@ GAS_SPECIES: dict[str, dict] = {
     },
 }
 
+# Species used to resolve the documented "lumped" fuel gases into an explicit
+# composition (Stage 36). Molar masses are standard atomic weights; LHV values
+# come from the parameter registry where a species is combustible.
+MIXTURE_SPECIES: dict[str, dict] = {
+    "co": {
+        "formula": "CO", "molar_mass": CARBON_MOLAR_MASS + OXYGEN_MOLAR_MASS,
+        "carbon_fraction": CARBON_MOLAR_MASS / (
+            CARBON_MOLAR_MASS + OXYGEN_MOLAR_MASS
+        ),
+        "lhv_parameter": "thermo.co_lhv_mj_per_kg",
+    },
+    "co2": {
+        "formula": "CO2", "molar_mass": CARBON_MOLAR_MASS + 2 * OXYGEN_MOLAR_MASS,
+        "carbon_fraction": CARBON_MOLAR_MASS / (
+            CARBON_MOLAR_MASS + 2 * OXYGEN_MOLAR_MASS
+        ),
+        "lhv_parameter": None,
+    },
+    "h2": {
+        "formula": "H2", "molar_mass": 2.016,
+        "carbon_fraction": 0.0,
+        "lhv_parameter": "thermo.h2_lhv_mj_per_kg",
+    },
+    "ch4": {
+        "formula": "CH4", "molar_mass": 16.043,
+        "carbon_fraction": CARBON_MOLAR_MASS / 16.043,
+        "lhv_parameter": "thermo.ch4_lhv_mj_per_kg",
+    },
+    "n2": {
+        "formula": "N2", "molar_mass": 28.014,
+        "carbon_fraction": 0.0,
+        "lhv_parameter": None,
+    },
+}
+
+# Lumped byproduct gases that now have an explicit representative composition.
+GAS_MIXTURES: tuple[str, ...] = (
+    "coke_oven_gas",
+    "blast_furnace_gas",
+    "bloomery_exhaust",
+    "charcoal_volatiles",
+)
+
 
 def _round(value: float, digits: int = 6) -> float:
     return round(float(value or 0.0), digits)
@@ -144,6 +187,72 @@ class ThermoService:
                 for res, entries in sorted(lumped.items())
             },
         }
+
+    # ---------- explicit gas mixtures ----------
+    def gas_mixture(self, name: str) -> dict:
+        """Resolve a lumped fuel gas into an explicit mole/mass composition.
+
+        Mole (volume) fractions are registry parameters; mass fractions, the
+        mixture molar mass, carbon fraction and LHV are derived from standard
+        molar masses and species heating values. Values are representative
+        low-confidence analyses, not measured plants.
+        """
+        fractions: dict[str, float] = {}
+        for species in MIXTURE_SPECIES:
+            key = f"thermo.{name}_mole_fraction_{species}"
+            if key in PARAMETERS:
+                fractions[species] = float(param(key))
+        total = sum(fractions.values())
+        if total <= 0:
+            return {}
+        normalized = {s: v / total for s, v in fractions.items()}
+        molar_mass = sum(
+            y * MIXTURE_SPECIES[s]["molar_mass"] for s, y in normalized.items()
+        )
+        mass_fractions = {
+            s: y * MIXTURE_SPECIES[s]["molar_mass"] / molar_mass
+            for s, y in normalized.items()
+        }
+        lhv = 0.0
+        for s, w in mass_fractions.items():
+            key = MIXTURE_SPECIES[s]["lhv_parameter"]
+            if key:
+                lhv += w * float(param(key))
+        carbon_fraction = sum(
+            w * MIXTURE_SPECIES[s]["carbon_fraction"]
+            for s, w in mass_fractions.items()
+        )
+        return {
+            "name": name,
+            "mole_fractions": {s: _round(y) for s, y in normalized.items()},
+            "mass_fractions": {s: _round(w) for s, w in mass_fractions.items()},
+            "sum_mole_fractions": _round(total),
+            "needed_normalization": bool(abs(total - 1.0) > 1e-9),
+            "mixture_molar_mass_kg_per_kmol": _round(molar_mass, 3),
+            "carbon_mass_fraction": _round(carbon_fraction),
+            "lhv_mj_per_kg": _round(lhv, 3),
+            "confidence": "low",
+        }
+
+    def mixture_combustion_heat(self, name: str, mass_kg: float) -> dict:
+        mixture = self.gas_mixture(name)
+        mass = max(0.0, float(mass_kg))
+        lhv = float(mixture.get("lhv_mj_per_kg", 0.0) or 0.0)
+        return {
+            "mixture": name,
+            "mass_kg": _round(mass),
+            "lhv_mj_per_kg": lhv,
+            "chemical_energy_mj": _round(mass * lhv),
+            "basis": "theoretical LHV of the mixture; combustion efficiency not included",
+        }
+
+    # ---------- sensible heat ----------
+    @staticmethod
+    def sensible_heat(mass_kg: float, cp_kj_per_kg_k: float,
+                      t_from_c: float, t_to_c: float) -> float:
+        """Sensible heat (kJ) to change a mass's temperature with mean cp."""
+        delta = float(t_to_c) - float(t_from_c)
+        return max(0.0, float(mass_kg)) * max(0.0, float(cp_kj_per_kg_k)) * max(0.0, delta)
 
     # ---------- BOF off-gas / carbon balance ----------
     def bof_balance(self) -> dict:
@@ -287,27 +396,162 @@ class ThermoService:
             ),
         }
 
+    # ---------- furnace energy balances ----------
+    def calcination_furnace_balance(self, limestone_kg: float = 1.0) -> dict:
+        """Reaction + sensible heat demand, fuel at efficiency, recovery."""
+        base = self.calcination_balance(limestone_kg)
+        ambient = float(param("thermo.ambient_temperature_c"))
+        kiln_temp = float(param("production.calcination_temp_c"))
+        exit_temp = float(param("thermo.flue_gas_exit_temperature_c"))
+        cp_limestone = float(param("thermo.cp_limestone_kj_per_kg_k"))
+        cp_lime = float(param("thermo.cp_quicklime_kj_per_kg_k"))
+        cp_gas = float(param("thermo.cp_flue_gas_kj_per_kg_k"))
+        efficiency = float(param("thermo.furnace_thermal_efficiency"))
+        recovery = float(param("thermo.heat_recovery_fraction"))
+
+        limestone = base["limestone_kg"]
+        quicklime = base["quicklime_kg"]
+        co2 = base["carbon_dioxide_kg"]
+        reaction = base["reaction_heat_kj"]
+        charge_sensible = self.sensible_heat(
+            limestone, cp_limestone, ambient, kiln_temp
+        )
+        product_sensible = (
+            self.sensible_heat(quicklime, cp_lime, ambient, kiln_temp)
+            + self.sensible_heat(co2, cp_gas, ambient, kiln_temp)
+        )
+        useful = reaction + charge_sensible + product_sensible
+        fuel = useful / efficiency if efficiency > 0 else 0.0
+        offgas_sensible = self.sensible_heat(
+            co2, cp_gas, exit_temp, kiln_temp
+        )
+        recovered = offgas_sensible * recovery
+        return {
+            "limestone_kg": limestone,
+            "kiln_temperature_c": kiln_temp,
+            "ambient_temperature_c": ambient,
+            "reaction_heat_kj": _round(reaction),
+            "charge_sensible_heat_kj": _round(charge_sensible),
+            "product_sensible_heat_kj": _round(product_sensible),
+            "useful_heat_kj": _round(useful),
+            "thermal_efficiency": efficiency,
+            "fuel_chemical_energy_kj": _round(fuel),
+            "offgas_sensible_heat_kj": _round(offgas_sensible),
+            "heat_recovery_fraction": recovery,
+            "recovered_heat_kj": _round(recovered),
+            "net_fuel_after_recovery_kj": _round(max(0.0, fuel - recovered)),
+            "basis": (
+                "reaction enthalpy + mean-cp sensible heat of charge/products; "
+                "fuel demand at a nominal low-technology efficiency; recovery "
+                "cools off-gas to the flue exit temperature"
+            ),
+        }
+
+    def bof_thermal_balance(self) -> dict:
+        """Chemical heat of carbon oxidation versus product sensible heat."""
+        bof = self.bof_balance()
+        ambient = float(param("thermo.ambient_temperature_c"))
+        bof_temp = float(param("production.bof_temp_c"))
+        exit_temp = float(param("thermo.flue_gas_exit_temperature_c"))
+        cp_steel = float(param("thermo.cp_steel_kj_per_kg_k"))
+        cp_slag = float(param("thermo.cp_slag_kj_per_kg_k"))
+        cp_gas = float(param("thermo.cp_flue_gas_kj_per_kg_k"))
+        recovery = float(param("thermo.heat_recovery_fraction"))
+        heat_co = float(param("thermo.carbon_to_co_kj_per_kg_c"))
+        heat_co2 = float(param("thermo.carbon_to_co2_kj_per_kg_c"))
+
+        carbon = bof["carbon_balance"]
+        chemical = (
+            carbon["carbon_in_co_kg"] * heat_co
+            + carbon["carbon_in_co2_kg"] * heat_co2
+        )
+        steel = bof["outputs"]["crude_steel_kg"]
+        slag = bof["outputs"]["bof_slag_kg"]
+        offgas = bof["outputs"]["offgas_total_kg"]
+        product_sensible = (
+            self.sensible_heat(steel, cp_steel, ambient, bof_temp)
+            + self.sensible_heat(slag, cp_slag, ambient, bof_temp)
+            + self.sensible_heat(offgas, cp_gas, ambient, bof_temp)
+        )
+        offgas_sensible = self.sensible_heat(offgas, cp_gas, exit_temp, bof_temp)
+        net = chemical - product_sensible
+        return {
+            "bof_temperature_c": bof_temp,
+            "carbon_oxidized_chemical_heat_kj": _round(chemical),
+            "product_sensible_heat_kj": _round(product_sensible),
+            "net_heat_kj": _round(net),
+            "autogenous_on_carbon_alone": bool(net >= 0),
+            "offgas_sensible_heat_kj": _round(offgas_sensible),
+            "heat_recovery_fraction": recovery,
+            "recovered_heat_kj": _round(offgas_sensible * recovery),
+            "basis": (
+                "carbon-only oxidation enthalpy vs sensible heat of steel, "
+                "slag and off-gas; silicon, manganese and iron oxidation (a "
+                "major BOF heat source) are not modelled, so a negative net "
+                "does not imply the real converter is not autogenous"
+            ),
+        }
+
+    def heat_recovery_summary(self) -> dict:
+        calc = self.calcination_furnace_balance(1.0)
+        bof = self.bof_thermal_balance()
+        mixtures = {
+            name: self.gas_mixture(name) for name in GAS_MIXTURES
+        }
+        return {
+            "heat_recovery_fraction": float(
+                param("thermo.heat_recovery_fraction")
+            ),
+            "calcination_recovered_heat_kj": calc["recovered_heat_kj"],
+            "bof_recovered_heat_kj": bof["recovered_heat_kj"],
+            "fuel_gas_lhv_mj_per_kg": {
+                name: mixture.get("lhv_mj_per_kg", 0.0)
+                for name, mixture in mixtures.items()
+            },
+            "notes": [
+                "Recovery is a fraction of off-gas sensible heat only; it does "
+                "not include combustion of the recovered fuel gas.",
+                "Coke-oven and blast-furnace gas compositions are representative "
+                "analyses, not plant measurements.",
+            ],
+        }
+
     def metrics(self) -> dict:
         return {
             "gas_inventory": self.gas_inventory(),
+            "gas_mixtures": {
+                name: self.gas_mixture(name) for name in GAS_MIXTURES
+            },
             "bof": self.bof_balance(),
+            "bof_thermal": self.bof_thermal_balance(),
             "calcination": self.calcination_balance(1.0),
+            "calcination_furnace": self.calcination_furnace_balance(1.0),
             "air_separation": self.air_separation_balance(),
+            "heat_recovery": self.heat_recovery_summary(),
             "parameters": {
                 "thermo.co_lhv_mj_per_kg":
                     float(param("thermo.co_lhv_mj_per_kg")),
+                "thermo.h2_lhv_mj_per_kg":
+                    float(param("thermo.h2_lhv_mj_per_kg")),
+                "thermo.ch4_lhv_mj_per_kg":
+                    float(param("thermo.ch4_lhv_mj_per_kg")),
                 "thermo.caco3_calcination_kj_per_kg":
                     float(param("thermo.caco3_calcination_kj_per_kg")),
                 "thermo.pig_iron_carbon_fraction":
                     float(param("thermo.pig_iron_carbon_fraction")),
                 "thermo.crude_steel_carbon_fraction":
                     float(param("thermo.crude_steel_carbon_fraction")),
+                "thermo.furnace_thermal_efficiency":
+                    float(param("thermo.furnace_thermal_efficiency")),
+                "thermo.heat_recovery_fraction":
+                    float(param("thermo.heat_recovery_fraction")),
             },
             "notes": [
                 "Gas species are explicit ledgered byproduct resources; lumped "
-                "combustible gas/exhaust flows remain documented simplifications.",
-                "Heat figures are reaction enthalpies / theoretical LHV, not "
-                "captured energy; furnace efficiencies and sensible heat are not "
-                "claimed.",
+                "combustible gas/exhaust flows now have representative mixture "
+                "compositions derived from documented volumetric analyses.",
+                "Heat figures are reaction enthalpies / theoretical LHV plus "
+                "mean-cp sensible heat; furnace efficiencies and recovered heat "
+                "are nominal low-confidence engineering estimates, not measured.",
             ],
         }
