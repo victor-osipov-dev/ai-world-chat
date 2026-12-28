@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     jcode_prompt_mode: str = "stdin"  # "stdin" or "arg"
     jcode_timeout: int = 180
     opencode_base_url: str = "https://opencode.ai/zen/go/v1"
-    opencode_model: str = "subq-savant-1.4-free"
+    opencode_model: str = "iceman-contributor-free"
     opencode_timeout: int = 300
     # Reasoning models spend tokens before answering; leave room for both.
     opencode_max_tokens: int = 6000

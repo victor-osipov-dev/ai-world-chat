@@ -1162,7 +1162,51 @@ refuse re-initialization, advance one day, refuse while locked, resume the next
 chunk from the saved minute, and verify the state file, event journal, report
 and status reader.
 
-## Stage 39+ — remaining future directions
+## Stage 39: processing pending wake queues with real AI controllers
+
+Days advanced without agent turns leave `human_wake` rows pending in
+`world_events`. `--process-wakes` drains them through the configured LLM
+controllers without moving the world clock:
+
+```bash
+python scripts/run_resumable_simulation.py --process-wakes \
+  --max-wake-turns 60 --wake-batch-groups 12
+```
+
+For each turn the harness selects the controller with the fewest processed
+batches (round robin), shows the bounded grouped queue window
+(`EventJournalService.pending_queue`, default 12 groups per batch), calls
+`AgentService.think_and_respond` so the agent sees the real event context and
+can act (messages, programs, goals/focus, orders, news, contracts, production),
+and acknowledges only the highlighted events after a successful turn. Unseen
+events and failed turns stay pending. In `opencode` mode the provider is strict
+(no silent mock/local fallback); transient errors are retried with backoff and
+left pending if they persist. Every turn is written to `wake_results.jsonl`,
+and `state.json`/`report.md` track turns, acknowledged events and retry count.
+
+On the persistent `big-200` run (200 humans in Omo Kibish, day 12, 2400 pending
+`human_wake` events, `iceman-contributor-free` via OpenCode Go) the queue was
+drained by the two controllers in 18 successful real-LLM turns (three earlier
+batches whose follow-up replies had fallen back to the mock model were requeued
+and re-run with the strict provider; `state.json` records
+`wake_retry_turns=3` and `wake_results.jsonl` marks the replaced turns). The
+controllers reviewed the subsistence baseline, published and ran two shared
+monitoring/protocol programs (`Omo Buffer Trigger Checker`, `Omo Ration Tool
+Protocol`), set survival/realism focus, recorded 14 world goals (1 done), posted
+18 chat messages and proposed a signable buffer protocol contract. The ledger
+stayed balanced, all 2400 wakes are processed and the clock stayed at minute
+17640. No market orders/trades, news, contracts or production goals emerged in
+this pass — the agents focused on verification and protocol proposals. See the
+run report and `data/runs/big-200/wake_results.jsonl` for exact outputs.
+
+Stage 39 tests (`tests/test_stage39.py`, 2 tests): initialize a 3-human run
+with pending wake events, process them in bounded batches with a fake
+controller, verify only shown events are acknowledged, state/report/log output,
+and that a later invocation continues turn numbering and counters; plus a
+failing controller leaves events pending after four attempts and records the
+failed turn.
+
+## Stage 40+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently
 settled at dispatch), pack-animal veterinary care/feed between trips,
@@ -1189,7 +1233,7 @@ Jazz, Astrophysics, Football, Game Design, History, Biology, Mathematics, Astron
 ## LLM providers and decision quality
 
 The default provider is `opencode`: the OpenCode Go OpenAI-compatible API at
-`https://opencode.ai/zen/go/v1` with the model `subq-savant-1.4-free`, authenticated
+`https://opencode.ai/zen/go/v1` with the model `iceman-contributor-free` (Iceman Contributor Free), authenticated
 with `OPENCODE_GO_API_KEY`. The `jcode` CLI provider and a local GGUF model remain
 available as alternatives/fallbacks; `GET /api/llm/status` shows the active one.
 
@@ -1240,7 +1284,7 @@ Edit `.env` file or `app/core/config.py`:
 - `LLM_PROVIDER` - `opencode` (OpenCode Go HTTP API, default), `jcode` (OpenCode Go CLI) or `local` (llama-cpp GGUF fallback)
 - `OPENCODE_GO_API_KEY` - API key for OpenCode Go (required by the `opencode` provider)
 - `OPENCODE_BASE_URL` - API base URL (default `https://opencode.ai/zen/go/v1`)
-- `OPENCODE_MODEL` - Model id (default `subq-savant-1.4-free`)
+- `OPENCODE_MODEL` - Model id (default `iceman-contributor-free`, Iceman Contributor Free)
 - `OPENCODE_TIMEOUT` / `OPENCODE_MAX_TOKENS` - HTTP timeout and generation budget (reasoning models need room to think before answering)
 - `OPENCODE_REASONING_EFFORT` - `low` (default), `medium`, `high` or empty; `low` keeps reasoning short enough to answer reliably
 - `MODEL_PATH` - Path to a local GGUF model (fallback)

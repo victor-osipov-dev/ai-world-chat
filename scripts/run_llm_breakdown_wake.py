@@ -2,7 +2,7 @@
 
 Runs a real Stage 22 breakdown/replan flow in an isolated fresh world, then
 lets the live Scheduler wake the controller through the pending WorldEvent
-queue and asks the configured LLM (OpenCode Go `subq-savant-1.4-free`) to act.
+queue and asks the configured LLM (the configured OpenCode Go model) to act.
 The script records the event journal before/after, the prompt block, the raw
 model output, any `[[PRODUCE]]` / `[[DELEGATE]]` actions that were executed,
 the resulting production goals, and the ledger audit.
