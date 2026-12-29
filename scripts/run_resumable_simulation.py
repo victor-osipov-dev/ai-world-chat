@@ -350,6 +350,9 @@ async def advance_run(run_dir: Path, days: int = 1, chunk_days: int = 1,
                 )
                 await session.commit()
                 metrics = await ExperimentService(session).metrics()
+                # metrics() evaluates diagnostic personal goals with
+                # commit=False; persist those updates before the session ends.
+                await session.commit()
                 summary = _summary(metrics, advance)
                 state["chunk_count"] = int(state.get("chunk_count") or 0) + 1
                 state["world_minute"] = int(sim_state.world_minute)
@@ -424,18 +427,22 @@ def _wake_append(run_dir: Path, entry: dict) -> None:
 
 async def process_wakes(run_dir: Path, max_turns: int = 60,
                         batch_groups: int = 12,
-                        force: bool = False) -> dict:
+                        force: bool = False,
+                        critical_only: bool = False) -> dict:
     """Process pending wake events with the real LLM controllers.
 
     Each turn shows the controller the next batch of pending groups (the same
     bounded queue window used by the scheduler prompt), lets
     ``AgentService.think_and_respond`` run the configured LLM and execute its
     markers against the real world, then acknowledges only the events that
-    were shown in that turn. Unseen events stay pending. In ``opencode`` mode
-    the provider is strict: no silent local/mock fallback is allowed, and a
-    failed call is retried a few times before the events stay pending. The run
-    clock is not advanced; every turn is appended to ``wake_results.jsonl`` and
-    the run state/report is updated atomically.
+    were shown in that turn. Unseen events stay pending. With
+    ``critical_only=True`` only urgent events (deaths, severe hunger/health,
+    broken equipment, defaults/breaches) are shown and acknowledged, so
+    controllers can react immediately while routine checkpoints stay queued.
+    In ``opencode`` mode the provider is strict: no silent local/mock fallback
+    is allowed, and a failed call is retried a few times before the events
+    stay pending. The run clock is not advanced; every turn is appended to
+    ``wake_results.jsonl`` and the run state/report is updated atomically.
     """
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -488,9 +495,15 @@ async def process_wakes(run_dir: Path, max_turns: int = 60,
             base_turn = int(state.get("wake_turns") or 0)
             summary_before = await journal.global_summary()
             pending_before_all = int(summary_before["pending_count"])
+            critical_before = await journal.global_summary(critical_only=True)
+            critical_before_all = int(critical_before["pending_count"])
 
             while len(turns) < max_turns:
-                summary_now = await journal.global_summary()
+                full_now = await journal.global_summary()
+                if critical_only:
+                    summary_now = await journal.global_summary(critical_only=True)
+                else:
+                    summary_now = full_now
                 if int(summary_now["pending_count"]) <= 0:
                     break
                 candidates = [
@@ -511,7 +524,8 @@ async def process_wakes(run_dir: Path, max_turns: int = 60,
                     break
                 agent_name = agent.name
                 queue = await journal.pending_queue(
-                    agent_id, minute=world_minute, limit=batch_groups
+                    agent_id, minute=world_minute, limit=batch_groups,
+                    critical_only=critical_only,
                 )
                 groups = queue["groups"]
                 event_ids = sorted({
@@ -519,7 +533,10 @@ async def process_wakes(run_dir: Path, max_turns: int = 60,
                 })
                 if not event_ids:
                     break
-                pending_before = int(queue["summary"]["pending_total"])
+                # Consistent global counter before/after the turn (queue
+                # summary is controller-scoped and was previously mixed with
+                # global summary.pending_count in logs).
+                pending_before = int(full_now["pending_count"])
                 turn_number = base_turn + len(turns) + 1
                 llm_calls: list[dict] = []
                 original_generate_stream = llm_service.generate_stream
@@ -555,7 +572,12 @@ async def process_wakes(run_dir: Path, max_turns: int = 60,
                     error = None
                     llm_service.generate_stream = recording_generate_stream
                     try:
-                        action = await AgentService(session).think_and_respond(agent)
+                        if critical_only:
+                            action = await AgentService(session).think_and_respond(
+                                agent, critical_only=True
+                            )
+                        else:
+                            action = await AgentService(session).think_and_respond(agent)
                         break
                     except Exception as exc:  # leave events pending for a retry
                         error = f"{type(exc).__name__}: {exc}"
@@ -602,6 +624,7 @@ async def process_wakes(run_dir: Path, max_turns: int = 60,
                     "pending_before": pending_before,
                     "events_acknowledged": acknowledged,
                     "pending_after": pending_after,
+                    "critical_only": bool(critical_only),
                     "latency_seconds": latency,
                     "llm_calls": llm_calls,
                     "action": _compact_wake_action(action) if action else None,
@@ -631,6 +654,7 @@ async def process_wakes(run_dir: Path, max_turns: int = 60,
                     "events_acknowledged": acknowledged,
                     "pending_after": pending_after,
                     "action_type": (entry["action"] or {}).get("type"),
+                    "critical_only": bool(critical_only),
                     "latency_seconds": latency,
                     "error": error,
                 })
@@ -645,14 +669,18 @@ async def process_wakes(run_dir: Path, max_turns: int = 60,
                     flush=True,
                 )
             summary_after = await journal.global_summary()
+            critical_after = await journal.global_summary(critical_only=True)
             return {
                 "run_id": state.get("run_id"),
                 "model": llm_service.current_model_name(),
                 "provider": llm_service.provider_name(),
+                "critical_only": bool(critical_only),
                 "turns": len(turns),
                 "events_acknowledged": processed_total,
                 "pending_before": pending_before_all,
                 "pending_after": int(summary_after["pending_count"]),
+                "critical_pending_before": critical_before_all,
+                "critical_pending_after": int(critical_after["pending_count"]),
                 "results": turns,
             }
     finally:
@@ -693,6 +721,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--process-wakes", action="store_true",
                         help="process pending wake events with the configured "
                              "LLM controllers (does not advance the clock)")
+    parser.add_argument("--critical-only", action="store_true",
+                        help="with --process-wakes, process only critical "
+                             "events (death, severe hunger/health, broken "
+                             "equipment, defaults/breaches)")
     parser.add_argument("--max-wake-turns", type=int, default=60,
                         help="limit AI wake turns in one invocation (default 60)")
     parser.add_argument("--wake-batch-groups", type=int, default=12,
@@ -721,6 +753,7 @@ def main(argv: list[str] | None = None) -> int:
         wake = asyncio.run(process_wakes(
             run_dir, max_turns=args.max_wake_turns,
             batch_groups=args.wake_batch_groups, force=args.force,
+            critical_only=args.critical_only,
         ))
         print(
             f"Wakes processed by {wake['model']} via {wake['provider']}: "

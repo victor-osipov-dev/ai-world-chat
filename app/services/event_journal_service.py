@@ -31,7 +31,21 @@ _EVENT_SUMMARY_KEYS = (
 
 # Queue priority policy (higher = more urgent). Explicitly a simulation
 # triage policy, not a physical constant; payload["priority"] can override it.
+CRITICAL_HUMAN_WAKE_REASONS = frozenset({
+    "hunger", "health", "low_food", "low_water",
+})
+CRITICAL_EVENT_TYPES = frozenset({
+    "human_death",
+    "equipment_broken",
+    "production_goal_failed",
+    "loan_defaulted",
+    "production_contract_breached",
+    "production_goal_replanned",
+    "loan_overdue",
+})
+
 EVENT_PRIORITY_MAP: dict[str, int] = {
+    "human_death": 100,
     "equipment_broken": 100,
     "production_goal_failed": 100,
     "loan_defaulted": 100,
@@ -59,7 +73,19 @@ def event_priority(event: WorldEvent) -> int:
     override = payload.get("priority")
     if isinstance(override, (int, float)) and not isinstance(override, bool):
         return int(max(0, min(100, round(override))))
-    return int(EVENT_PRIORITY_MAP.get(str(event.event_type), 50))
+    event_type = str(event.event_type)
+    if event_type == "human_wake":
+        if str(payload.get("reason") or "") in CRITICAL_HUMAN_WAKE_REASONS:
+            return 100
+        return int(EVENT_PRIORITY_MAP.get("human_wake", 80))
+    return int(EVENT_PRIORITY_MAP.get(event_type, 50))
+
+
+def is_critical_event(event: WorldEvent) -> bool:
+    """Critical events must wake controllers promptly, not on a calendar."""
+    if str(event.event_type or "") in CRITICAL_EVENT_TYPES:
+        return True
+    return event_priority(event) >= 90
 
 
 def priority_label(score: int) -> str:
@@ -231,9 +257,64 @@ class EventJournalService:
             "latest_pending_minute": int(bounds[1]) if bounds[1] is not None else None,
         }
 
-    async def global_summary(self) -> dict:
+    async def global_summary(self, critical_only: bool = False) -> dict:
         pending_conditions = (WorldEvent.processed == False,)  # noqa: E712
         processed_conditions = (WorldEvent.processed == True,)  # noqa: E712
+        if critical_only:
+            pending_rows = list((await self.session.execute(
+                select(WorldEvent).where(*pending_conditions)
+            )).scalars().all())
+            pending_rows = [e for e in pending_rows if is_critical_event(e)]
+            pending_count = len(pending_rows)
+            processed_count = int((await self.session.execute(
+                select(func.count(WorldEvent.id)).where(*processed_conditions)
+            )).scalar_one() or 0)
+            pending_by_type: dict[str, int] = {}
+            priority_counts: dict[str, int] = {}
+            by_controller_count: dict[int | None, int] = {}
+            minutes: list[int] = []
+            for event in pending_rows:
+                etype = str(event.event_type)
+                pending_by_type[etype] = pending_by_type.get(etype, 0) + 1
+                label = priority_label(event_priority(event))
+                priority_counts[label] = priority_counts.get(label, 0) + 1
+                by_controller_count[event.target_agent_id] = (
+                    by_controller_count.get(event.target_agent_id, 0) + 1
+                )
+                minutes.append(int(event.sim_minute or 0))
+            order = ("critical", "high", "normal", "low")
+            pending_by_priority = {
+                label: priority_counts[label] for label in order
+                if label in priority_counts
+            }
+            names = {
+                a.id: a.name for a in (await self.session.execute(
+                    select(Agent).order_by(Agent.id)
+                )).scalars().all()
+            }
+            by_controller = [
+                {
+                    "controller_agent_id": int(aid) if aid is not None else None,
+                    "controller_name": names.get(aid) if aid is not None else "System",
+                    "pending_count": int(count),
+                }
+                for aid, count in sorted(
+                    by_controller_count.items(),
+                    key=lambda item: (-item[1], item[0] if item[0] is not None else 0),
+                )[:20]
+            ]
+            return {
+                "pending_count": pending_count,
+                "processed_count": processed_count,
+                "total_count": pending_count + processed_count,
+                "pending_by_type": pending_by_type,
+                "pending_by_priority": pending_by_priority,
+                "earliest_pending_minute": min(minutes) if minutes else None,
+                "latest_pending_minute": max(minutes) if minutes else None,
+                "controllers_with_pending": len(by_controller_count),
+                "pending_by_controller": by_controller,
+                "critical_only": True,
+            }
         pending_count = int((await self.session.execute(
             select(func.count(WorldEvent.id)).where(*pending_conditions)
         )).scalar_one() or 0)
@@ -362,7 +443,8 @@ class EventJournalService:
 
     async def pending_queue(self, controller_agent_id: int | None = None,
                             minute: int | None = None,
-                            limit: int = 12) -> dict:
+                            limit: int = 12,
+                            critical_only: bool = False) -> dict:
         conditions = [WorldEvent.processed == False]  # noqa: E712
         if controller_agent_id is not None:
             await self._require_agent(controller_agent_id)
@@ -374,6 +456,8 @@ class EventJournalService:
         rows = list((await self.session.execute(
             select(WorldEvent).where(*conditions).order_by(WorldEvent.id)
         )).scalars().all())
+        if critical_only:
+            rows = [event for event in rows if is_critical_event(event)]
         limit = max(1, min(int(limit), 100))
         groups = self.group_events(rows)
         top = groups[:limit]

@@ -1277,7 +1277,72 @@ python scripts/run_progress_dashboard.py \
   plan/log/JSONL/DB, wake phase and ETA changes, HTTP page/API/missing-run
   fallback, and WAL concurrent read while a writer holds a transaction.
 
-## Stage 42+ — remaining future directions
+## Stage 42: fixing obvious simulation and observability errors
+
+- **Infant care through the ledger**: newborns no longer receive a settler kit
+  from depleted local deposits and no longer forage. `RoutineService` builds a
+  parent map for children below `human.weaning_age_years` (2.0, WHO/UNICEF) and
+  feeds/hydrates them from living parents' accounts via real `consumption`
+  ledger entries ("<parent> feeds <child> ...", "<child> drinks water from
+  <parent>"). Dependent children rest instead of working and use a lower
+  need fraction (`human.dependent_need_fraction`, 0.4, FAO/WHO/UNU 1-2 year
+  old vs adult; 2 new parameters, total `PARAMETERS` 507). Births are created
+  with `provision=False`.
+- **Diagnostics actually persist**: `advance_run` commits after
+  `ExperimentService.metrics()` evaluates personal goals, so the stored
+  `agent_personal_goals` scores (survival/realism) update every chunk instead
+  of remaining frozen at the first evaluation.
+- **Consistent wake counters**: `process_wakes` logs/reports global pending
+  before and after each turn (previously mixed controller-scoped
+  `pending_queue.summary.pending_total` with global `pending_count`, producing
+  confusing `pending=50->76` lines).
+- **Live-only dashboard balances**: the dashboard's "human resource balances"
+  panel joins `humans.alive = 1`, so deceased people's leftover accounts no
+  longer inflate living stocks.
+- Stage 42 tests (`tests/test_stage42.py`, 4 tests): newborn survives 10 days
+  on mother's food/water with ledger conservation and no settler kit; personal
+  goals persist after `advance_run`; global wake counters across two
+  controllers; dashboard excludes dead accounts. Parameter-count assertions
+  updated to 507.
+
+## Stage 43: immediate critical-event wakes and development-oriented agents
+
+- **Critical events are separated from routine checkpoints** in
+  `EventJournalService`: `CRITICAL_HUMAN_WAKE_REASONS`
+  (`hunger`, `health`, `low_food`, `low_water`), `CRITICAL_EVENT_TYPES`
+  (`human_death`, `equipment_broken`, `production_goal_failed`,
+  `loan_defaulted`, `production_contract_breached`,
+  `production_goal_replanned`, `loan_overdue`), `is_critical_event()` and
+  `event_priority()` giving critical human wakes and `human_death` priority
+  100. `global_summary(critical_only=True)` and
+  `pending_queue(..., critical_only=True)` return only these urgent events.
+- **Immediate reaction path**: `process_wakes(..., critical_only=True)` (and
+  CLI `--critical-only`) shows/acknowledges only critical events, leaves
+  routine `scheduled_checkpoint` events queued, and logs
+  `critical_pending_before/after` plus per-turn `critical_only` flags.
+  Full wakes remain unchanged and drain the remaining queue later.
+- **Focused critical prompt**: `AgentService.think_and_respond`,
+  `build_context`, `_simulation_block` and `_production_events_block` accept
+  `critical_only=True`; the block is titled `CRITICAL EVENTS FOR YOU` /
+  `URGENT CRITICAL EVENTS FOR YOU` with priority lines, so a controller is not
+  distracted by routine checkpoints during an emergency.
+- **Development disposition without protocol theater**: `config.py` and
+  `AgentService` prompts now say the community is more than a caretaker of
+  bare survival: controllers are encouraged to invent, test, build and share
+  concrete improvements (tools, food production, storage, construction,
+  trade, rules, records, experiments) during calm periods, learn from
+  failures, and treat critical events as requiring immediate action. No
+  mandatory goals, goal cycle, or forced project naming was reintroduced.
+- The running 10-year orchestrator now checks pending critical events after
+  every 4-day chunk and wakes controllers immediately, with regular
+  development/strategic wakes every 30 simulated days instead of only every
+  90 days.
+- Stage 43 tests (`tests/test_stage43.py`, 3 tests): critical classification
+  and filtered queue/prompt; critical-only `process_wakes` across two
+  controllers acknowledges only critical events and leaves routine ones for
+  a later full wake; development/urgency prompt guarantees.
+
+## Stage 44+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently
 settled at dispatch), pack-animal veterinary care/feed between trips,

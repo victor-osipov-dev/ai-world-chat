@@ -69,6 +69,18 @@ PARAMETERS: dict[str, Parameter] = {
         "Drinking water requirement.",
         "physiology",
     ),
+    "human.weaning_age_years": _p(
+        "human.weaning_age_years", 2.0, "years",
+        "WHO/UNICEF recommend breastfeeding up to 2 years with complementary foods.",
+        "Age below which a child is fed and hydrated from living parents' ledger accounts.",
+        "physiology",
+    ),
+    "human.dependent_need_fraction": _p(
+        "human.dependent_need_fraction", 0.4, "fraction",
+        "FAO/WHO/UNU (2004): ~900 kcal/day for a 1-2 year old vs 2250 kcal adult (~0.4).",
+        "Share of adult energy/water needs used for a dependent child under weaning age.",
+        "physiology",
+    ),
     "human.sleep_hours_per_day": _p(
         "human.sleep_hours_per_day", 8.0, "h/day",
         "AASM/Sleep Research Society (2015): 7-9 h for adults.",

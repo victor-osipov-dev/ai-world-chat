@@ -201,7 +201,9 @@ class DemographyService:
                 child = await world.spawn_human(
                     mother.controller_agent_id,
                     region_code=region_code,
-                    provision=True,
+                    # Newborns are fed from their parents' ledger accounts
+                    # (RoutineService) rather than receiving a settler kit.
+                    provision=False,
                     sex=random.choice(("female", "male")),
                     age_years=0.0,
                     existing_names=existing_names,

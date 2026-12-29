@@ -275,9 +275,11 @@ class ProgressDashboardService:
 
             balance_rows = self._safe_query(
                 con,
-                "SELECT resource_type, ROUND(SUM(balance), 3) AS balance "
-                "FROM accounts WHERE owner_type = 'human' "
-                "GROUP BY resource_type HAVING SUM(balance) > 0 "
+                "SELECT a.resource_type, ROUND(SUM(a.balance), 3) AS balance "
+                "FROM accounts a "
+                "JOIN humans h ON h.id = a.owner_id AND h.alive = 1 "
+                "WHERE a.owner_type = 'human' "
+                "GROUP BY a.resource_type HAVING SUM(a.balance) > 0 "
                 "ORDER BY balance DESC LIMIT 12",
             )
 

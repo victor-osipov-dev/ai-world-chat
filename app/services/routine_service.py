@@ -175,6 +175,25 @@ class RoutineService:
             active_journeys[journey.human_id] = journey
         arrivals: list[dict] = []
 
+        # Young children are fed and hydrated from their living parents' ledger
+        # accounts until weaning. This never mints resources: every meal is a
+        # real ledger consumption from the caregiver's stock.
+        weaning_age = float(param("human.weaning_age_years"))
+        humans_by_id = {h.id: h for h in humans}
+        caregivers: dict[int, list[Human]] = {}
+        for human in humans:
+            if not human.alive or float(human.age_years or 0.0) >= weaning_age:
+                continue
+            providers: list[Human] = []
+            for parent_id in (human.mother_id, human.father_id):
+                parent = humans_by_id.get(parent_id)
+                if (parent is not None and parent.alive
+                        and (human.region_id is None
+                             or parent.region_id == human.region_id)):
+                    providers.append(parent)
+            if providers:
+                caregivers[human.id] = providers
+
         # Preload deposit accounts.
         deposit_accounts: dict[tuple[int, str], Account] = {}
         for acc in (await self.session.execute(
@@ -273,6 +292,7 @@ class RoutineService:
                     practice_minutes=practice_minutes,
                     social_minutes=social_minutes,
                     activity_minutes=activity_minutes,
+                    caregivers=caregivers,
                 )
             minute += step
             steps += 1
@@ -350,18 +370,27 @@ class RoutineService:
                           activity_override: str | None = None,
                           practice_minutes: dict | None = None,
                           social_minutes: dict | None = None,
-                          activity_minutes: dict | None = None) -> None:
-        activity = activity_override or activity_at(human.schedule, hour)
+                          activity_minutes: dict | None = None,
+                          caregivers: dict | None = None) -> None:
+        is_dependent = (
+            float(human.age_years or 0.0) < float(param("human.weaning_age_years"))
+        )
+        providers = list((caregivers or {}).get(human.id, [])) if is_dependent else []
+        activity = "rest" if is_dependent else (
+            activity_override or activity_at(human.schedule, hour)
+        )
         skills = human.skills or {}
         minutes = dt * 60.0
         if activity_minutes is not None:
-            if activity == "crafting" and activity_override is not None:
+            if (not is_dependent and activity == "crafting"
+                    and activity_override is not None):
                 activity_minutes[human.id]["production_work"] += minutes
             else:
                 activity_minutes[human.id][activity] += minutes
         # Routine practice is only counted for actual non-travel activity and
-        # excludes forced production blocks (production records those itself).
-        if practice_minutes is not None and not traveling:
+        # excludes dependent children and forced production blocks (production
+        # records those itself).
+        if practice_minutes is not None and not traveling and not is_dependent:
             is_forced_work = activity == "crafting" and activity_override is not None
             if not is_forced_work and activity in (
                 "foraging", "hunting", "social", "crafting"
@@ -397,15 +426,44 @@ class RoutineService:
             )
 
         # --- Drinking water (EFSA adequate intake, spread over the day) ---
-        water_acc = human_accounts.get((human.id, WATER_RESOURCE))
-        water_needed = float(param("human.water_liters_per_day")) / 24.0 * dt
-        if water_acc and water_acc.balance >= water_needed:
-            await self.ledger.consume(
-                water_acc.id, water_needed, description=f"{human.name} drinks water",
-                sim_minute=minute, initiator_agent_id=human.controller_agent_id,
-            )
-            consumed[WATER_RESOURCE] += water_needed
-            human_accounts[(human.id, WATER_RESOURCE)] = water_acc
+        need_fraction = (
+            float(param("human.dependent_need_fraction")) if is_dependent else 1.0
+        )
+        daily_energy_need = (
+            float(param("human.daily_energy_need_kcal")) * need_fraction
+        )
+        water_needed = (
+            float(param("human.water_liters_per_day"))
+            * need_fraction / 24.0 * dt
+        )
+        water_sources: list[tuple[Human, Account]] = []
+        seen_water_ids: set[int] = set()
+        for candidate in ((*providers, human) if is_dependent else (human,)):
+            if candidate.id in seen_water_ids:
+                continue
+            seen_water_ids.add(candidate.id)
+            acc = human_accounts.get((candidate.id, WATER_RESOURCE))
+            if acc and float(acc.balance or 0.0) > EPS:
+                water_sources.append((candidate, acc))
+        available_water = sum(float(acc.balance or 0.0) for _, acc in water_sources)
+        if water_sources and available_water + EPS >= water_needed:
+            remaining_water = water_needed
+            for provider, acc in water_sources:
+                if remaining_water <= EPS:
+                    break
+                take = min(float(acc.balance or 0.0), remaining_water)
+                if take <= EPS:
+                    continue
+                description = (
+                    f"{human.name} drinks water from {provider.name}"
+                    if provider.id != human.id else f"{human.name} drinks water"
+                )
+                await self.ledger.consume(
+                    acc.id, take, description=description,
+                    sim_minute=minute, initiator_agent_id=human.controller_agent_id,
+                )
+                consumed[WATER_RESOURCE] += take
+                remaining_water -= take
         else:
             # Dehydration: ~3 days of survival without water.
             human.health = _clamp(
@@ -415,20 +473,19 @@ class RoutineService:
 
         # --- Eating: cover the kcal deficit from stored food ---
         if (human.hunger or 0.0) > float(param("human.eat_hunger_threshold")):
-            needed_kcal = (human.hunger or 0.0) / 100.0 * float(
-                param("human.daily_energy_need_kcal")
-            )
+            needed_kcal = (human.hunger or 0.0) / 100.0 * daily_energy_need
             eaten_kcal = await self._eat_kcal(
-                human, needed_kcal, minute, human_accounts, consumed
+                human, needed_kcal, minute, human_accounts, consumed,
+                providers=providers,
             )
             if eaten_kcal > 0:
                 human.hunger = _clamp(
                     (human.hunger or 0.0)
-                    - eaten_kcal / float(param("human.daily_energy_need_kcal")) * 100.0
+                    - eaten_kcal / daily_energy_need * 100.0
                 )
 
         # --- Routine work: extract real resources from local deposits ---
-        if activity in ("foraging", "hunting") and local_deposits:
+        if activity in ("foraging", "hunting") and not is_dependent and local_deposits:
             await self._work(human, activity, dt, minute, local_deposits,
                              deposit_accounts, human_accounts, skills, gathered,
                              work_factor=0.5 if traveling else 1.0)
@@ -470,29 +527,50 @@ class RoutineService:
             ))
 
     async def _eat_kcal(self, human: Human, needed_kcal: float, minute: int,
-                        human_accounts: dict, consumed: dict) -> float:
-        """Eat stored food until the kcal deficit is covered or stocks run out."""
+                        human_accounts: dict, consumed: dict,
+                        providers: list[Human] | None = None) -> float:
+        """Eat stored food until the kcal deficit is covered or stocks run out.
+
+        Dependent children consume from living parents' accounts first; any
+        remaining deficit falls back to the child's own stock.
+        """
         remaining = max(0.0, float(needed_kcal))
         eaten_kcal = 0.0
+        source_humans: list[tuple[int, str]] = []
+        seen_ids: set[int] = set()
+        for provider in (providers or []):
+            if provider.id in seen_ids:
+                continue
+            seen_ids.add(provider.id)
+            source_humans.append((provider.id, provider.name))
+        if human.id not in seen_ids:
+            source_humans.append((human.id, human.name))
         for res in FOOD_RESOURCES:
             if remaining <= EPS:
                 break
-            acc = human_accounts.get((human.id, res))
-            if not acc or acc.balance <= 0:
-                continue
             kcal_per_kg = FOOD_KCAL_PER_KG.get(res, 0.0)
             if kcal_per_kg <= 0:
                 continue
-            take = min(float(acc.balance), remaining / kcal_per_kg)
-            if take <= EPS:
-                continue
-            await self.ledger.consume(
-                acc.id, take, description=f"{human.name} eats {res}",
-                sim_minute=minute, initiator_agent_id=human.controller_agent_id,
-            )
-            eaten_kcal += take * kcal_per_kg
-            remaining -= take * kcal_per_kg
-            consumed[res] += take
+            for source_id, source_name in source_humans:
+                if remaining <= EPS:
+                    break
+                acc = human_accounts.get((source_id, res))
+                if not acc or float(acc.balance or 0.0) <= 0:
+                    continue
+                take = min(float(acc.balance), remaining / kcal_per_kg)
+                if take <= EPS:
+                    continue
+                description = (
+                    f"{source_name} feeds {human.name} {res}"
+                    if source_id != human.id else f"{human.name} eats {res}"
+                )
+                await self.ledger.consume(
+                    acc.id, take, description=description,
+                    sim_minute=minute, initiator_agent_id=human.controller_agent_id,
+                )
+                eaten_kcal += take * kcal_per_kg
+                remaining -= take * kcal_per_kg
+                consumed[res] += take
         return eaten_kcal
 
     async def _work(self, human: Human, activity: str, dt: float, minute: int,

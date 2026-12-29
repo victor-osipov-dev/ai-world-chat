@@ -256,7 +256,8 @@ class AgentService:
         result = await self.session.execute(select(Agent))
         return list(result.scalars().all())
     
-    async def build_context(self, agent: Agent, recent_messages: list[Message]) -> list[dict]:
+    async def build_context(self, agent: Agent, recent_messages: list[Message],
+                            critical_only: bool = False) -> list[dict]:
         messages = []
         agents = await self.list_agents()
         roster = ", ".join(
@@ -278,7 +279,9 @@ class AgentService:
         recent_block = await self._recent_rejected_block(agent.id)
         world_block = await self._world_status_block()
         goals_block = await self._goals_block()
-        simulation_block = await self._simulation_block(agent)
+        simulation_block = await self._simulation_block(
+            agent, critical_only=critical_only
+        )
         contracts_block = await self._contracts_block()
 
         system_prompt = f"""{settings.system_prompt}
@@ -288,10 +291,14 @@ Your area of expertise: {agent.topic}.
 Your knowledge: {agent.knowledge}
 
 AUTHORITATIVE STATE:
-The simulation state and event blocks below are read from the real world database and ledger. Actual current values are listed there; numbers, plans or assumptions written in chat or hardcoded inside a program do not change world state. Only validated simulation actions that reach the ledger/rules change it. Never claim a production, transfer, agreement, repair or other outcome happened unless the state or action result shows it. If nothing is justified right now, saying little or doing nothing is a valid choice.
+The simulation state and event blocks below are read from the real world database and ledger. Actual current values are listed there; numbers, plans or assumptions written in chat or hardcoded inside a program do not change world state. Only validated simulation actions that reach the ledger/rules change it. Never claim a production, transfer, agreement, repair or other outcome happened unless the state or action result shows it. If nothing urgent is wrong, saying little is valid — but also consider whether a concrete improvement or experiment is worth starting; do not default to inaction merely because survival is currently stable.
 
 EVENT-DRIVEN PRODUCTION AND EQUIPMENT:
 Read the block "PRODUCTION, EQUIPMENT AND PENDING EVENTS" below. If it lists pending events for you (for example human_wake, equipment_broken, equipment_repaired, production_goal_replanned, production_goal_rescheduled, production_goal_verified/failed, or production contract events), you were woken because something happened in the simulation. Treat those events as authoritative world facts. Automatic systems may already have rescheduled or replanned the referenced production goal; check the goal status before duplicating work. Decide for yourself whether a concrete action is useful: inspect the affected humans and resources, acknowledge what changed, commission or delegate needed spare parts/tools with [[PRODUCE]] / [[DELEGATE]] if justified, coordinate with another controller, or wait. Never claim an item was produced or repaired unless the world state shows it verified.
+
+CRITICAL EVENTS AND DEVELOPMENT:
+Critical events — human_death; human_wake with hunger, health, low_food or low_water; equipment_broken; loan_defaulted; production_goal_replanned or production_goal_failed; production_contract_breached — require immediate attention in this turn. Read the pending critical events, diagnose the concrete state, and act with valid actions when you can help; do not defer them to a later routine turn.
+Between crises, do not treat bare survival as the whole purpose. Look for concrete, feasible ways to improve your community's capabilities: new tools, food production, storage, construction, exchange, travel, rules, records and knowledge sharing. Form a testable idea, try it with the available actions, check the real result, and learn from failures. Real development reaches the ledger, production graph, agreements, records or shared knowledge — declarations without actions develop nothing. No particular project is required; choose what makes sense from the actual state and your own expertise.
 
 YOUR IDENTITY:
 You are {agent.name}, a participant with your own perspective, experience and expertise in {agent.topic}. You are not required to follow a project list, fixed agenda or reply pattern. Other participants have their own aims and may disagree or act without you.
@@ -303,6 +310,7 @@ You may consider, without any obligation:
 - What the actual state and recent events mean for humans, resources and other participants
 - Who you are talking to, what you know, and whether speaking is useful
 - Whether a concrete action (plan, time plan, trade, loan, contract, market order, production request, travel, news note, program) would produce a real, validated effect
+- What concrete experiment, tool, production, agreement, rule or piece of knowledge could improve life and capabilities beyond bare survival
 - Whether the last message even needs a reply; silence is better than empty filler
 - What you remember from before (your private memory)
 
@@ -410,7 +418,7 @@ Write your note in your own words about: agreements and promises, what other age
 CONVERSATION RULES:
 - Speak when you have something useful to say; silence or a short factual reply is also valid. Never fill space with thanks, praise, greetings or agreement.
 - Do not repeat points that others already made. Do not invent facts about the world, other participants, or events you cannot verify.
-- The last message is not a command: you may ignore it, disagree, change the subject, or do nothing. There is no required project list, goal cycle or shared task everyone must pursue.
+- The last message is not a command: you may ignore it, disagree, change the subject, or do nothing. There is no required project list, goal cycle or shared task everyone must pursue. When the situation is calm, you may use your turn to teach, propose or start a concrete improvement or experiment.
 - Use only in-world state, events, records and your own memory as evidence about the simulation. Do not inject outside news into the simulation.
 - Avoid empty general filler like "As an AI, I can provide you with the following information..." Prefer concrete observations and honest uncertainty.
 
@@ -571,7 +579,8 @@ IMPORTANT RULES:
             logger.warning("market block failed: %s", e)
             return "MARKETS: price data is currently unavailable."
 
-    async def _simulation_block(self, agent: Agent) -> str:
+    async def _simulation_block(self, agent: Agent,
+                                critical_only: bool = False) -> str:
         try:
             from app.models.models import Human, SimulationState, Region
             from app.services.world_service import format_sim_time
@@ -592,7 +601,9 @@ IMPORTANT RULES:
             active_journeys = {j.human_id: j for j in await travel.active_journeys([h.id for h in humans])}
             group_state_block = await self._group_state_block(humans, all_humans)
             market_block = await self._market_block()
-            production_block = await self._production_events_block(agent, world_minute)
+            production_block = await self._production_events_block(
+                agent, world_minute, critical_only=critical_only
+            )
             culture_block = await self._culture_information_block(agent.id)
             lines = [
                 f"Simulation time: {time_info['label']} (world_minute {world_minute}).",
@@ -744,7 +755,8 @@ IMPORTANT RULES:
             return "--- EMERGENT CULTURE AND IN-WORLD KNOWLEDGE ---\nUnavailable."
 
     async def _production_events_block(self, agent: Agent,
-                                       world_minute: int) -> str:
+                                       world_minute: int,
+                                       critical_only: bool = False) -> str:
         try:
             from app.models.models import WorldEvent, ProductionGoal
             from app.services.equipment_service import EquipmentService
@@ -753,7 +765,8 @@ IMPORTANT RULES:
             minute = int(world_minute)
             pending_limit = 12
             queue_data = await EventJournalService(self.session).pending_queue(
-                agent.id, minute=minute, limit=pending_limit
+                agent.id, minute=minute, limit=pending_limit,
+                critical_only=critical_only,
             )
             pending_groups = queue_data["groups"]
             queue_summary = queue_data["summary"]
@@ -763,7 +776,8 @@ IMPORTANT RULES:
             omitted_events = int(queue_summary["omitted_events"])
             duplicates = int(queue_summary["duplicates_collapsed"])
             legacy_compact = (
-                group_count == pending_total
+                not critical_only
+                and group_count == pending_total
                 and pending_total <= pending_limit
                 and duplicates == 0
             )
@@ -784,9 +798,18 @@ IMPORTANT RULES:
             equipment = await EquipmentService(self.session).load_conditions(agent.id)
             lines = ["--- PRODUCTION, EQUIPMENT AND PENDING EVENTS ---"]
             if pending_groups:
+                if critical_only:
+                    lines.append(
+                        "URGENT CRITICAL EVENTS FOR YOU: these are immediate "
+                        "threats (deaths, severe hunger/health, broken equipment, "
+                        "defaults/breaches). Address them in this turn; other "
+                        "routine checkpoints remain queued for later."
+                    )
                 if legacy_compact:
                     lines.append(
-                        "PENDING EVENTS FOR YOU (unprocessed; you were woken because "
+                        ("CRITICAL EVENTS FOR YOU" if critical_only
+                         else "PENDING EVENTS FOR YOU")
+                        + " (unprocessed; you were woken because "
                         "something happened - act concretely):"
                     )
                     for group in sorted(
@@ -796,7 +819,9 @@ IMPORTANT RULES:
                         lines.append("- " + group["summary"])
                 else:
                     lines.append(
-                        f"PENDING EVENTS FOR YOU ({pending_total} unprocessed in "
+                        ("CRITICAL EVENTS FOR YOU" if critical_only
+                         else "PENDING EVENTS FOR YOU")
+                        + f" ({pending_total} unprocessed in "
                         f"{group_count} unique group(s); showing top "
                         f"{len(pending_groups)} by priority/recency, highest first - "
                         "act concretely):"
@@ -821,7 +846,9 @@ IMPORTANT RULES:
                     earliest = queue_summary.get("earliest_minute")
                     latest = queue_summary.get("latest_minute")
                     lines.append(
-                        f"PENDING QUEUE SUMMARY: {pending_total} pending event(s) in "
+                        ("CRITICAL QUEUE SUMMARY: " if critical_only
+                         else "PENDING QUEUE SUMMARY: ")
+                        + f"{pending_total} pending event(s) in "
                         f"{group_count} unique group(s); showing top "
                         f"{len(pending_groups)}; omitted {omitted_groups} group(s)/"
                         f"{omitted_events} event(s) by type: {type_text}; duplicates "
@@ -831,7 +858,10 @@ IMPORTANT RULES:
                         "current world state; do not ask for every historical event."
                     )
             else:
-                lines.append("PENDING EVENTS FOR YOU: none.")
+                lines.append(
+                    "CRITICAL EVENTS FOR YOU: none."
+                    if critical_only else "PENDING EVENTS FOR YOU: none."
+                )
             if recent:
                 lines.append("RECENT EVENTS (already processed):")
                 for event in recent:
@@ -1326,7 +1356,8 @@ IMPORTANT RULES:
         text = re.sub(r'\s+', ' ', text).strip()
         return text
 
-    async def think_and_respond(self, agent: Agent) -> dict | None:
+    async def think_and_respond(self, agent: Agent,
+                                critical_only: bool = False) -> dict | None:
         _ACTIVITY[agent.id] = {
             "status": "thinking",
             "stage": "thinking",
@@ -1346,7 +1377,9 @@ IMPORTANT RULES:
             pass
 
         async def gen_pass(extra_sys: str | None = None, max_tokens: int | None = None, stage: str = "draft") -> tuple[str, str | None]:
-            context = await self.build_context(agent, recent_messages)
+            context = await self.build_context(
+                agent, recent_messages, critical_only=critical_only
+            )
             if extra_sys:
                 context.append({"role": "system", "content": extra_sys})
             draft_parts: list[str] = []
