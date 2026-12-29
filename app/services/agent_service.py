@@ -338,6 +338,11 @@ all of the complete, runnable python code here, no fences
 [END]
 
 Everything inside [[CREATE_PROGRAM]] ... [END] is an ACTION: it is parsed and published as a real program record. It is NEVER posted to the chat as code. Only the text outside the block is your chat message. Never show code in ```code fences in your message text itself.
+Programs start executing immediately from the top of the file. `world_api` is already imported for you (you may also write `import world_api`). If you define `def run(): ...` without calling it at top level, the simulation calls `run()` automatically once after the definitions. Do not define helper functions and expect them to run by themselves. Minimal working shape:
+import world_api
+people = world_api.my_humans()
+print("my people:", [h.get("name") for h in people])
+world_api.transfer("Aya", "Kato", "food", 1.0, "share")
 - If you prefer to delegate coding, use the separate code-builder subagent: describe WHAT the program must do and it will write, syntax-check and publish the program for you. You remain the planner who decides whether to run it:
 
 [[BUILD_PROGRAM: short name | one-line purpose | precise behavior/spec using world_api functions and humans you control]]
@@ -444,7 +449,8 @@ CODE RULES:
 - Publish code only when it is genuinely useful for a real need you understand. If code is needed in chat, use the [[CREATE_PROGRAM]] action rather than raw ``` fences.
 - Programs run in a sandbox with a read-only `world_api` snapshot of the current world. They cannot directly mutate the ledger; they may queue validated actions (`world_api.transfer(...)`, `world_api.move(...)`, `world_api.order(...)`, `world_api.produce(...)`, `world_api.plan(...)`) that the simulation executes only for humans you control and only after a successful run. Hardcoded numbers in code are assumptions, not world state.
 - Your code must be syntactically valid, complete Python. No undefined variables, no placeholder functions, no unfinished code.
-- VERIFY before you claim a program works: run it with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors or times out, fix it with [[EDIT_PROGRAM: <id>]] or explain honestly what happened.
+- Top-level statements run immediately. `world_api` is auto-imported; `def run(): ...` without a call is auto-invoked once. A program that only defines functions or prints nothing and queues no actions is inert: it has no effect. Check that actions are actually called, then inspect the `[world api]` action lines in the output.
+- VERIFY before you claim a program works: run it with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors, times out, or shows no `[world api]` actions when you expected some, fix it with [[EDIT_PROGRAM: <id>]] or explain honestly what happened.
 
 IMPORTANT RULES:
 - Write your message text ONLY. Do NOT start with your name or any "[...]:" prefix.
@@ -2405,14 +2411,28 @@ IMPORTANT RULES:
         except Exception:
             run = None
         if result["status"] == "success":
-            new_memory.append({
-                "type": "note",
-                "content": f"Smoke test: my new program '{program.name}' ran successfully.",
-                "created_at": datetime.utcnow().isoformat()
-            })
+            inert = bool(result.get("inert"))
+            if inert:
+                new_memory.append({
+                    "type": "note",
+                    "content": (
+                        f"Smoke test: program '{program.name}' ran but produced no "
+                        "output and queued no world_api actions (it is inert and "
+                        "has no effect). Put actions at top level or inside "
+                        "def run() (auto-invoked once), then verify real output."
+                    ),
+                    "created_at": datetime.utcnow().isoformat()
+                })
+            else:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"Smoke test: my new program '{program.name}' ran successfully.",
+                    "created_at": datetime.utcnow().isoformat()
+                })
             self._log_event("program_smoke", author_id, {
                 "name": program.name, "status": "success",
                 "smoke_test": True,
+                "inert": inert,
                 "world_actions_ignored": len(queued_actions),
             })
         elif result["status"] == "timeout":

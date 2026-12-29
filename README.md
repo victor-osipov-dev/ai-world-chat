@@ -1376,11 +1376,28 @@ python scripts/run_progress_dashboard.py \
   syntax/guard checked, published with `built_by=builder_subagent`, smoke
   tested read-only (actions ignored) and left for the controller to run with
   `[[RUN_PROGRAM: id]]`.
-- Stage 44 tests (`tests/test_stage44.py`, 4 tests): strategic overview and
+- **Follow-up fixes after the first live run**:
+  - `runner_service.run_python` auto-imports `world_api` when a snapshot is
+    provided and auto-invokes a top-level `def run(): ...` once when the
+    program never calls it itself (AST check; programs that call `run()` under
+    `if __name__ == "__main__"` are not double-run). Runs with no output and no
+    queued actions are marked `inert`; `ProgramService` adds an explicit
+    no-effect note, and the smoke test records an inert warning in memory and
+    the event log. Prompt and builder docs now state the top-level/auto-run
+    contract with a minimal example.
+  - `WorldService.enqueue_due_human_wakes` computes effective household
+    food/water for dependent children from living co-located parents and only
+    escalates `low_food` when effective food < 1 kg **and** hunger >=
+    `human.eat_hunger_threshold` (15). Fed infants and just-in-time foragers
+    now get routine checkpoints instead of false critical wakes; payload keeps
+    `own_food`/`own_water` alongside household `food`/`water`.
+- Stage 44 tests (`tests/test_stage44.py`, 7 tests): strategic overview and
   persistent strategy prompt; `smoke_dry_fish` registry/mass balance/planner;
   program world_api move/order/produce/plan; builder subagent direct guard and
-  full controller `[[BUILD_PROGRAM]]` flow. Existing Stage 4/18/23/26/31/35
-  contract tests remain green.
+  full controller `[[BUILD_PROGRAM]]` flow; auto-import/auto-run without
+  double execution; inert-program flagging; household and hunger-gated
+  `low_food` wake behavior. Existing Stage 4/18/23/26/31/35 contract tests
+  remain green.
 
 ## Stage 45+ — remaining future directions
 

@@ -598,22 +598,68 @@ class WorldService:
                 Human.controller_agent_id.isnot(None),
             )
         )).scalars().all())
+        if not humans:
+            return 0
+        all_humans = {
+            h.id: h for h in (await self.session.execute(select(Human))).scalars().all()
+        }
+        weaning_age = float(param("human.weaning_age_years"))
+        eat_hunger = float(param("human.eat_hunger_threshold"))
+        balances_cache: dict[int, dict] = {}
+
+        async def balances_for(human_id: int) -> dict:
+            if human_id not in balances_cache:
+                balances_cache[human_id] = await self.ledger.account_balances(
+                    "human", human_id
+                )
+            return balances_cache[human_id]
+
+        def food_of(inv: dict) -> float:
+            return sum(
+                float((inv.get(res) or {}).get("balance", 0.0) or 0.0)
+                for res in FOOD_RESOURCES
+            )
+
+        def water_of(inv: dict) -> float:
+            return float((inv.get("water") or {}).get("balance", 0.0) or 0.0)
+
         count = 0
         for human in humans:
-            inv = await self.ledger.account_balances("human", human.id)
-            food_total = sum(
-                (inv.get(res) or {}).get("balance", 0.0) for res in FOOD_RESOURCES
-            )
-            water_total = (inv.get("water") or {}).get("balance", 0.0)
+            inv = await balances_for(human.id)
+            own_food = food_of(inv)
+            own_water = water_of(inv)
+            # Dependent children eat and drink from living co-located parents,
+            # so their effective household stock includes those providers.
+            support_ids = [human.id]
+            if float(human.age_years or 0.0) < weaning_age:
+                for parent_id in (human.mother_id, human.father_id):
+                    parent = all_humans.get(parent_id)
+                    if (
+                        parent is not None and parent.alive
+                        and parent.id not in support_ids
+                        and (human.region_id is None or parent.region_id == human.region_id)
+                    ):
+                        support_ids.append(parent.id)
+            food_total = own_food
+            water_total = own_water
+            for support_id in support_ids[1:]:
+                support_inv = await balances_for(support_id)
+                food_total += food_of(support_inv)
+                water_total += water_of(support_inv)
+            hunger = float(human.hunger or 0.0)
+            health = float(human.health or 100.0)
             critical = False
             reason = "scheduled_checkpoint"
-            if (human.hunger or 0.0) >= 70:
+            if hunger >= 70:
                 reason = "hunger"
                 critical = True
-            elif (human.health or 100.0) <= 60:
+            elif health <= 60:
                 reason = "health"
                 critical = True
-            elif food_total < 1.0:
+            elif food_total < 1.0 and hunger >= eat_hunger:
+                # Low stock alone is normal for foragers eating just-in-time
+                # and for children fed directly by parents. Only escalate when
+                # the person is actually getting hungry as well.
                 reason = "low_food"
                 critical = True
             elif water_total < 1.0:
@@ -628,10 +674,12 @@ class WorldService:
                     "human_name": human.name,
                     "human_id": human.id,
                     "reason": reason,
-                    "hunger": round(human.hunger or 0.0, 2),
-                    "health": round(human.health or 0.0, 2),
+                    "hunger": round(hunger, 2),
+                    "health": round(health, 2),
                     "food": round(food_total, 2),
                     "water": round(water_total, 2),
+                    "own_food": round(own_food, 2),
+                    "own_water": round(own_water, 2),
                     "energy": round(human.energy or 0.0, 2),
                 },
                 wake_controller=True,

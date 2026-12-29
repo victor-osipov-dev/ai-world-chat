@@ -1,3 +1,4 @@
+import ast
 import asyncio
 import json
 import logging
@@ -212,6 +213,40 @@ def sanitize_module_name(name: str) -> str:
     return clean
 
 
+def _module_level_calls_run(node: ast.AST) -> bool:
+    """True if module-level code (outside defs/classes) calls run()."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef,
+                              ast.ClassDef, ast.Lambda)):
+            continue
+        if (isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Name)
+                and child.func.id == "run"):
+            return True
+        if _module_level_calls_run(child):
+            return True
+    return False
+
+
+def needs_auto_run(code: str) -> bool:
+    """True if code defines a top-level run() but never calls it.
+
+    LLM-written programs often wrap their logic in `def run(): ...` and stop.
+    Without an explicit call nothing executes, yet the process exits 0 and the
+    smoke test looks successful. The runner invokes such a run() once after the
+    definitions, while leaving programs that call run() themselves untouched.
+    """
+    try:
+        tree = ast.parse(code or "")
+    except SyntaxError:
+        return False
+    has_run_def = any(
+        isinstance(node, ast.FunctionDef) and node.name == "run"
+        for node in tree.body
+    )
+    return has_run_def and not _module_level_calls_run(tree)
+
+
 def _read_world_actions(tmp: str) -> list[dict]:
     path = os.path.join(tmp, "world_actions.json")
     if not os.path.exists(path):
@@ -272,6 +307,10 @@ async def run_python(code: str, stdin: str = "", timeout: int = 20,
                 json.dump(world_api, f, ensure_ascii=False)
             with open(os.path.join(tmp, "world_api.py"), "w", encoding="utf-8") as f:
                 f.write(_WORLD_API_MODULE)
+        runtime_prelude = _PRELUDE
+        if world_api is not None:
+            # Save weak-model programs from forgetting `import world_api`.
+            runtime_prelude += "import world_api\n"
         if modules:
             written: set[str] = set()
             for mod_name, mod_code in (modules or {}).items():
@@ -280,13 +319,18 @@ async def run_python(code: str, stdin: str = "", timeout: int = 20,
                     continue
                 written.add(safe)
                 with open(os.path.join(tmp, safe + ".py"), "w", encoding="utf-8") as f:
-                    f.write(_PRELUDE)
+                    f.write(runtime_prelude)
                     f.write("\n")
                     f.write((mod_code or "").strip())
         with open(script, "w", encoding="utf-8") as f:
-            f.write(_PRELUDE)
+            f.write(runtime_prelude)
             f.write("\n")
             f.write(code)
+            if needs_auto_run(code):
+                f.write(
+                    "\n\n# Auto-invoked by the simulation: the program defined "
+                    "run() without calling it.\nrun()\n"
+                )
         t0 = time.monotonic()
         proc = await asyncio.create_subprocess_exec(
             sys.executable, script,
@@ -339,6 +383,9 @@ async def run_python(code: str, stdin: str = "", timeout: int = 20,
                 "timed_out": False, "duration_ms": duration_ms,
             }
         result["world_actions"] = actions
+        result["inert"] = bool(
+            result.get("status") == "success" and not raw and not actions
+        )
         return result
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

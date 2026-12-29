@@ -10,8 +10,10 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.process_registry import default_registry
-from app.models.models import Agent, Base, Human, Program, SimulationState
+from app.models.models import Agent, Base, Human, Program, SimulationState, WorldEvent
 from app.services.agent_service import AgentService
+from app.services.event_journal_service import is_critical_event
+from app.services.ledger_service import LedgerService
 from app.services.llm_service import llm_service
 from app.services.program_builder_service import ProgramBuilderService
 from app.services.program_service import ProgramService
@@ -148,6 +150,151 @@ def test_program_world_api_supports_move_order_produce_and_plan(tmp_path):
             assert by_type["produce"]["ok"] is True
             await s.refresh(aya)
             assert (aya.strategic_plan or {}).get("summary") == "Carry supplies and survey the lake"
+        finally:
+            await s.close()
+            await engine.dispose()
+
+    run(scenario())
+
+
+def test_program_auto_imports_world_api_and_auto_invokes_run(tmp_path):
+    async def scenario():
+        engine, s, humans, state = await _setup(tmp_path, "autorun.db")
+        try:
+            ps = ProgramService(s)
+            # No `import world_api` and no call to run(): both must be supplied
+            # by the sandbox runtime.
+            code = (
+                "def run():\n"
+                "    mine = world_api.my_humans()\n"
+                "    print('controlled', len(mine))\n"
+                "    if len(mine) >= 2:\n"
+                "        world_api.transfer(mine[0]['name'], mine[1]['name'], "
+                "'food', 1.0, 'auto run')\n"
+            )
+            prog = await ps.create_program(1, "AutoRunProbe", "run only", code)
+            res = await ps.run_program(prog.id, agent_id=1)
+            assert res["status"] == "success"
+            assert "controlled" in res["output"]
+            assert "[world api] 1 action intent(s)" in res["output"]
+            assert len(res["world_actions"]) == 1
+            assert res["world_actions"][0]["ok"] is True
+            assert "no observable effect" not in res["output"]
+
+            # A program that already calls run() under __main__ must not run twice.
+            twice = (
+                "import world_api\n"
+                "CALLED = []\n"
+                "def run():\n"
+                "    CALLED.append(1)\n"
+                "    print('RUN_ONCE', len(CALLED))\n"
+                "    mine = world_api.my_humans()\n"
+                "    if len(mine) >= 2:\n"
+                "        world_api.transfer(mine[0]['name'], mine[1]['name'], "
+                "'food', 0.5, 'manual call')\n"
+                "if __name__ == '__main__':\n"
+                "    run()\n"
+            )
+            prog2 = await ps.create_program(1, "ManualRunProbe", "called once", twice)
+            res2 = await ps.run_program(prog2.id, agent_id=1)
+            assert res2["status"] == "success"
+            assert res2["output"].count("RUN_ONCE") == 1
+            assert len(res2["world_actions"]) == 1
+            assert res2["world_actions"][0]["ok"] is True
+        finally:
+            await s.close()
+            await engine.dispose()
+
+    run(scenario())
+
+
+def test_inert_program_is_flagged_as_having_no_effect(tmp_path):
+    async def scenario():
+        engine, s, humans, state = await _setup(tmp_path, "inert.db")
+        try:
+            ps = ProgramService(s)
+            prog = await ps.create_program(
+                1, "InertProbe", "only defines an unused helper",
+                "def unused():\n    print('never runs')\n",
+            )
+            res = await ps.run_program(prog.id, agent_id=1)
+            assert res["status"] == "success"
+            assert "no observable effect" in res["output"]
+            assert res["world_actions"] == []
+        finally:
+            await s.close()
+            await engine.dispose()
+
+    run(scenario())
+
+
+def test_low_food_wakes_ignore_fed_children_and_non_hungry_adults(tmp_path):
+    async def scenario():
+        engine, s, humans, state = await _setup(tmp_path, "wakes.db")
+        try:
+            ws = WorldService(s)
+            ledger = LedgerService(s)
+            now = state.world_minute
+            aya = next(h for h in humans if h.name == "Aya")
+            # Dependent child with zero personal stock, fed by living mother.
+            child = Human(
+                name="Weka",
+                controller_agent_id=aya.controller_agent_id,
+                region_id=aya.region_id,
+                sex="female",
+                age_years=0.3,
+                alive=True,
+                health=100.0,
+                hunger=0.0,
+                energy=100.0,
+                mother_id=aya.id,
+                next_wake_minute=now,
+            )
+            s.add(child)
+            await s.commit()
+            assert await ws.enqueue_due_human_wakes(now) == 1
+            child_event = (await s.execute(
+                select(WorldEvent).where(WorldEvent.human_id == child.id)
+            )).scalars().one()
+            assert child_event.payload["reason"] == "scheduled_checkpoint"
+            assert is_critical_event(child_event) is False
+            assert child_event.payload["food"] >= 1.0
+            assert child_event.payload["own_food"] == 0.0
+
+            # Healthy adult with tiny stock but no hunger: routine checkpoint.
+            adult = next(h for h in humans if h.name != "Aya" and h.alive)
+            adult.next_wake_minute = now
+            adult.hunger = 0.0
+            adult.health = 100.0
+            acc = await ledger.find_account("human", adult.id, "food")
+            assert acc is not None
+            acc.balance = 0.2
+            await s.commit()
+            await ws.enqueue_due_human_wakes(now)
+            await s.commit()
+            first = (await s.execute(
+                select(WorldEvent)
+                .where(WorldEvent.human_id == adult.id)
+                .order_by(WorldEvent.id.desc())
+            )).scalars().first()
+            assert first.payload["reason"] == "scheduled_checkpoint"
+            assert is_critical_event(first) is False
+
+            # Once the same low-stock adult is actually hungry, it escalates.
+            adult.hunger = 20.0
+            adult.next_wake_minute = now
+            await s.commit()
+            await ws.enqueue_due_human_wakes(now)
+            await s.commit()
+            second = (await s.execute(
+                select(WorldEvent)
+                .where(WorldEvent.human_id == adult.id)
+                .order_by(WorldEvent.id.desc())
+            )).scalars().first()
+            assert second.id != first.id
+            assert second.payload["reason"] == "low_food"
+            assert is_critical_event(second) is True
+            assert second.payload["food"] == 0.2
         finally:
             await s.close()
             await engine.dispose()

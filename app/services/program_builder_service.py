@@ -20,7 +20,13 @@ You do not decide strategy and you do not control the simulation directly.
 
 SANDBOX CONTRACT:
 - The program runs once in an isolated temporary directory with stdout captured.
-- `world_api` is available as a module (no need to pip install anything).
+- Code executes immediately from top to bottom. `world_api` is auto-imported
+  (still safe to write `import world_api`).
+- If you wrap the logic in `def run(): ...` without calling it at top level,
+  the runner calls `run()` automatically once. Do not define other helper
+  functions without calling them. A program with no printed output and no
+  queued world_api actions is inert and does nothing.
+- Always print a concise summary of computed values and queued actions.
 - Do NOT use network, sockets, urllib, requests, subprocess, ctypes, dynamic __import__, or delete files.
 - Allowed world_api read functions:
   data() -> full read-only world snapshot dict (keys include world, agents, humans, regions, deposits, agreements; humans include name, controller_agent_id, alive, region_id, health, hunger, energy)
@@ -100,7 +106,8 @@ class ProgramBuilderService:
             ])
         user_parts.append(
             "Write the complete Python program now. Use world_api for state and actions; "
-            "print a concise summary. Return only the code block."
+            "put actions at top level or inside def run() (the runner invokes run() once "
+            "if you never call it); print a concise summary. Return only the code block."
         )
         try:
             raw = await llm_service.generate_stream(

@@ -740,6 +740,13 @@ class ProgramService:
             logger.warning("world snapshot for program failed: %s", e)
         result = await run_python(program.code, stdin or "", timeout=timeout,
                                   modules=modules, world_api=world_api)
+        if result.get("inert"):
+            note = (
+                "[program] No output and no world_api actions were produced; "
+                "this run had no observable effect. Put actions at top level "
+                "or inside def run() (auto-invoked once)."
+            )
+            result["output"] = ((result.get("output") or "") + "\n" + note).strip()
         world_actions = result.get("world_actions") or []
         executed: list[dict] = []
         if result["status"] == "success":
