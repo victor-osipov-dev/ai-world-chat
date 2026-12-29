@@ -1411,7 +1411,45 @@ python scripts/run_progress_dashboard.py \
   `low_food` wake behavior; numeric `stock`/`holdings` helper with real action
   queueing. Existing Stage 4/18/23/26/31/35 contract tests remain green.
 
-## Stage 45+ — remaining future directions
+## Stage 45: same-turn multi-action loop, longer memory and a working scratchpad
+
+- **One wake can contain several actions with immediate feedback**:
+  `AgentService.think_and_respond()` is now a bounded loop (default
+  `settings.agent_action_steps=6`). After every LLM response its markers are
+  applied immediately, then the next step receives `RUNTIME FEEDBACK` with the
+  real results (ids, outputs, errors, smoke tests, production status,
+  verification) and refreshed world state. The agent can create a program, see
+  a failed smoke test, edit it, run it, inspect real output, plan a production
+  goal and execute it before finishing. Intermediate narration stays private;
+  only the final marker-free message is posted to chat once. Repeated identical
+  marker signatures stop the loop, and one wake still acknowledges the same
+  pending event batch once.
+- **Executable production goals for controllers**:
+  `[[EXECUTE_PRODUCTION: <goal_id>]]` (aliases `EXECUTE_GOAL` /
+  `RUN_PRODUCTION`) runs the real `ProductionService.execute_goal` for goal ids
+  owned by that controller, consuming inputs, performing operations, verifying
+  output and returning verified quantity/status or an error. The production
+  block marks feasible ready goals with `READY: execute with
+  [[EXECUTE_PRODUCTION: <id>]]`; prompt workflow explains `[[PRODUCE]]` ->
+  goal id -> immediate `[[EXECUTE_PRODUCTION]]`. Non-owners are rejected.
+- **Longer private memory**: ordinary memory cap increased from 30 to 120
+  entries (`settings.memory_limit`), prompt shows the latest 12-14 entries with
+  longer snippets (`settings.memory_prompt_items=14`, 240 chars). The latest
+  group strategy and the scratchpad are pinned outside the ordinary trim so
+  they survive indefinitely.
+- **Persistent working scratchpad**: every agent has a private scratchpad
+  stored as a reserved memory entry and shown every turn as `YOUR WORKING
+  SCRATCHPAD`. Markers `[[SCRATCHPAD: text]]` replace it,
+  `[[SCRATCHPAD APPEND: text]]` appends, `[[SCRATCHPAD CLEAR]]` clears; markers
+  are stripped from public chat and current scratchpad content is included in
+  same-turn runtime feedback.
+- Stage 45 tests (`tests/test_stage45.py`, 4 tests): multi-step create -> failed
+  smoke -> edit -> run -> single final chat message in one wake; production
+  plan -> execute -> final in one wake; scratchpad persistence/privacy/append/
+  clear; memory retention >30 entries with pinned strategy and scratchpad.
+  The Stage 44 suite now has 9 tests (production execute marker included).
+
+## Stage 46+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently
 settled at dispatch), pack-animal veterinary care/feed between trips,

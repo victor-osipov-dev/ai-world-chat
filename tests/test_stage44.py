@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import (
 
 from app.core.process_registry import default_registry
 from app.models.models import (
-    Agent, Base, EventLog, Human, Program, SimulationState, WorldEvent,
+    Agent, Base, EventLog, Human, ProductionGoal, Program, SimulationState,
+    WorldEvent,
 )
 from app.services.agent_service import AgentService
 from app.services.event_journal_service import is_critical_event
@@ -336,6 +337,65 @@ def test_low_food_wakes_ignore_fed_children_and_non_hungry_adults(tmp_path):
             assert second.payload["reason"] == "low_food"
             assert is_critical_event(second) is True
             assert second.payload["food"] == 0.2
+        finally:
+            await s.close()
+            await engine.dispose()
+
+    run(scenario())
+
+
+def test_execute_production_marker_runs_ready_goal(tmp_path):
+    async def scenario():
+        engine, s, humans, state = await _setup(tmp_path, "execute_prod.db")
+        try:
+            prod = ProductionService(s)
+            goal = await prod.plan_goal(
+                2, "cordage", 10.0, "m", {"plant_fiber": 5},
+                ["length_measured", "strength_checked"],
+                title="fiber cordage trial",
+            )
+            assert goal["report"]["ready_to_execute"] is True
+            svc = AgentService(s)
+            agent2 = await s.get(Agent, 2)
+            prompt = (await svc.build_context(agent2, []))[0]["content"]
+            assert f"[[EXECUTE_PRODUCTION: {goal['id']}]]" in prompt
+            assert "[[EXECUTE_PRODUCTION: <goal_id>]]" in prompt
+
+            # Another controller cannot execute someone else's goal.
+            agent1 = await s.get(Agent, 1)
+            wrong = await svc._apply_production_execution(agent1, [goal["id"]], [])
+            assert wrong and wrong[0]["ok"] is False
+            assert "another controller" in wrong[0]["error"]
+            row = await s.get(ProductionGoal, goal["id"])
+            assert row.status == "planned"
+
+            async def fake_stream(system_prompt=None, messages=None,
+                                  max_tokens=None, on_delta=None):
+                return (
+                    "I am running the cordage trial now.\n"
+                    f"[[EXECUTE_PRODUCTION: {goal['id']}]]"
+                )
+
+            original_stream = llm_service.generate_stream
+            llm_service.generate_stream = fake_stream
+            try:
+                action = await svc.think_and_respond(agent2)
+            finally:
+                llm_service.generate_stream = original_stream
+            execs = action.get("production_execution_actions") or []
+            assert execs and execs[0]["ok"] is True
+            assert execs[0]["status"] == "verified"
+            assert execs[0]["verified"] is True
+            assert execs[0]["produced_quantity"] == 10.0
+            row = await s.get(ProductionGoal, goal["id"])
+            assert row.status == "verified"
+            assert row.result.get("verification_passed") is True
+            assert row.completed_minute is not None
+            from app.models.models import Message
+            msgs = list((await s.execute(
+                select(Message).where(Message.sender_id == 2)
+            )).scalars().all())
+            assert all("EXECUTE_PRODUCTION" not in (m.content or "") for m in msgs)
         finally:
             await s.close()
             await engine.dispose()

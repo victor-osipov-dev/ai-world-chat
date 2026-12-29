@@ -120,6 +120,16 @@ PRODUCE_RE = re.compile(
     r'\[\[?\s*PRODUCE\s*\]*\]?\s*(?:[:]\s*|[-]\s*)?([^\n]+?)\s*\]*\s*$',
     re.I | re.M
 )
+SCRATCHPAD_RE = re.compile(
+    r'\[\[?\s*SCRATCHPAD(?:\s+(APPEND|ADD|CLEAR|RESET))?\s*\]*\]?\s*'
+    r'(?:[:—–-]\s*)?([^\n\]]*)\s*\]*',
+    re.I
+)
+EXECUTE_PRODUCTION_RE = re.compile(
+    r'\[\[?\s*(?:EXECUTE[_\s]*PRODUCTION|EXECUTE[_\s]*GOAL|RUN[_\s]*PRODUCTION)'
+    r'\s*\]*\]?\s*(?:[:#—–-]\s*)?#?(\d+)\b[^\n\]]*\s*\]*',
+    re.I
+)
 DELEGATE_RE = re.compile(
     r'\[\[?\s*DELEGATE\s*\]*\]?\s*(?:[:]\s*|[-]\s*)?([^\n]+?)\s*\]*\s*$',
     re.I | re.M
@@ -284,6 +294,7 @@ class AgentService:
             correction_block = "\n" + "\n".join(lines) + "\n"
         
         memory_block = self._format_memory(agent.memory)
+        scratchpad_block = self._scratchpad_block(agent)
         strategy_block = self._strategy_block(agent)
         recent_block = await self._recent_rejected_block(agent.id)
         world_block = await self._world_status_block()
@@ -326,6 +337,11 @@ You may consider, without any obligation:
 - What you remember from before (your private memory)
 
 Available actions (all markers are ACTIONS removed from public chat; none is required):
+- You may chain several actions in one turn. After each action the runtime applies it immediately and returns the actual result plus refreshed world state in the same turn, so you can verify, fix mistakes, run a just-created program, execute a just-planned production goal, and continue. Only your final message without action markers is posted to public chat; intermediate steps stay private. Do not stop after a failed action if you can fix it in the next step.
+- Keep a persistent WORKING SCRATCHPAD shown back to you every turn (survives memory trimming). Use it for open calculations, IDs, plans, hypotheses and TODO notes:
+  [[SCRATCHPAD: replace the whole scratchpad with these notes]]
+  [[SCRATCHPAD APPEND: add these notes to the end]]
+  [[SCRATCHPAD CLEAR]]
 - Send a message to the chat
 - Create a program if code is genuinely useful. Put your complete program in EXACTLY this block, right after your public message (or alone if there is no public text):
 
@@ -390,6 +406,10 @@ This updates the published program in place and bumps its version. Use it ONLY f
 
 [[PRODUCE: <short title> | output=<resource>; quantity=<number>; unit=<unit>; requirements=<key=value, key=value>; verify=<criterion, criterion>]]
 
+- Execute a production goal that the planner reports as feasible and ready_to_execute (the production block marks it READY with this exact id). This runs its real operations through the ledger, consumes the inputs, schedules human work and verifies the product. You can also run it again to resume an in_progress goal. Use this marker (an ACTION, never posted to chat):
+
+[[EXECUTE_PRODUCTION: <goal_id>]]
+
 - Delegate a production task to another controller by a ledger-backed contract (optional payment is locked in escrow and released only when the supplier's verified product is delivered). Use this marker (an ACTION, never posted to chat):
 
 [[DELEGATE: <short title> | client=<your human>; supplier=<other controller id or name>; output=<resource>; quantity=<number>; unit=<unit>; requirements=<key=value, key=value>; verify=<criterion, criterion>; deadline_hours=<hours>; payment_resource=<resource or leave out>; payment_amount=<number>]]
@@ -451,7 +471,8 @@ CODE RULES:
 - Your code must be syntactically valid, complete Python. No undefined variables, no placeholder functions, no unfinished code.
 - Top-level statements run immediately. `world_api` is auto-imported; `def run(): ...` without a call is auto-invoked once. A program that only defines functions or prints nothing and queues no actions is inert: it has no effect. Check that actions are actually called, then inspect the `[world api]` action lines in the output.
 - Read stocks with `world_api.stock(human_or_name, resource)` (a float) or `world_api.holdings(human_or_name)` (a resource-to-float mapping). Raw `human["inventory"][resource]` is a dict with keys balance, unit and account_id - NOT a number; do not call float() on it. Filter living people with `h.get("alive")`; human dicts have `region_code` (e.g. "omo_kibish") and numeric `region_id`.
-- VERIFY before you claim a program works: run it with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors, times out, or shows no `[world api]` actions when you expected some, fix it with [[EDIT_PROGRAM: <id>]] or explain honestly what happened.
+- VERIFY before you claim a program works: run it with [[RUN_PROGRAM: <id>]]; the runtime returns the real output immediately in the same turn so you can patch and rerun it right away. Report only what the actual result shows. If it errors, is inert, or shows no `[world api]` actions when you expected some, fix it with [[EDIT_PROGRAM: <id>]] or explain honestly what happened.
+- Production workflow in one turn: [[PRODUCE: ...]] creates a goal and returns its goal id; then use [[EXECUTE_PRODUCTION: <goal_id>]] in the same turn to run the real operations and verify the product. Fix blockers and retry before finishing.
 
 IMPORTANT RULES:
 - Write your message text ONLY. Do NOT start with your name or any "[...]:" prefix.
@@ -471,6 +492,8 @@ IMPORTANT RULES:
 {goals_block}
 
 {memory_block}
+
+{scratchpad_block}
 
 {recent_block}
 """
@@ -780,17 +803,80 @@ IMPORTANT RULES:
     def _format_memory(self, memory: list | None) -> str:
         if not memory:
             return ""
-        lines = [
-            "Your private memory (background, only for you):"
+        entries = [
+            e for e in list(memory)
+            if not (isinstance(e, dict) and e.get("type") == "scratchpad")
         ]
-        for entry in list(memory)[-6:]:
+        if not entries:
+            return ""
+        shown = max(1, int(getattr(settings, "memory_prompt_items", 14)))
+        lines = [
+            f"Your private memory (most recent {min(len(entries), shown)} of "
+            f"{len(entries)} entries; older entries are dropped but core plans, "
+            "strategy and scratchpad persist):"
+        ]
+        for entry in entries[-shown:]:
             entry_type = entry.get("type", "note") if isinstance(entry, dict) else "note"
             content = entry.get("content", entry) if isinstance(entry, dict) else entry
             snippet = self._sanitize_memory_text(content)
             if not snippet:
                 continue
-            lines.append(f"* {entry_type}: {snippet[:140]}")
+            lines.append(f"* {entry_type}: {snippet[:240]}")
         return "\n".join(lines)
+
+    def _get_scratchpad(self, agent: Agent) -> str:
+        for entry in reversed(list(agent.memory or [])):
+            if isinstance(entry, dict) and entry.get("type") == "scratchpad":
+                return str(entry.get("content") or "")
+        return ""
+
+    def _set_scratchpad(self, agent: Agent, text: str) -> None:
+        clean = str(text or "").strip()[:4000]
+        memory = list(agent.memory or [])
+        updated = False
+        for entry in memory:
+            if isinstance(entry, dict) and entry.get("type") == "scratchpad":
+                entry["content"] = clean
+                entry["updated_at"] = datetime.utcnow().isoformat()
+                updated = True
+        if not updated:
+            memory.append({
+                "type": "scratchpad",
+                "content": clean,
+                "updated_at": datetime.utcnow().isoformat(),
+            })
+        agent.memory = memory
+
+    def _apply_scratchpad(self, agent: Agent, ops: list[tuple[str, str]],
+                          new_memory: list) -> list[dict]:
+        if not ops:
+            return []
+        results: list[dict] = []
+        for op, text in ops:
+            action = (op or "set").strip().upper()
+            current = self._get_scratchpad(agent)
+            if action in ("CLEAR", "RESET"):
+                updated = ""
+            elif action in ("APPEND", "ADD"):
+                addition = str(text or "").strip()
+                updated = (current + ("\n" if current and addition else "") + addition)[-4000:]
+            else:
+                updated = str(text or "").strip()[:4000]
+            self._set_scratchpad(agent, updated)
+            results.append({
+                "action": "scratchpad", "op": action.lower() or "set",
+                "ok": True, "chars": len(updated),
+            })
+        return results
+
+    def _scratchpad_block(self, agent: Agent) -> str:
+        current = self._get_scratchpad(agent)
+        return (
+            "YOUR WORKING SCRATCHPAD (persistent working memory shown every turn; "
+            "edit with [[SCRATCHPAD: text]], append with "
+            "[[SCRATCHPAD APPEND: text]], clear with [[SCRATCHPAD CLEAR]]):\n"
+            + (current if current else "(empty)")
+        )
 
     async def _group_state_block(self, humans: list, all_humans: list) -> str:
         """Honest aggregate of every controlled human from live rows + ledger.
@@ -1215,6 +1301,11 @@ IMPORTANT RULES:
                         line += "; blockers: " + "; ".join(
                             str(b) for b in blockers[:2]
                         )[:220]
+                    if goal.status in ("planned", "in_progress") and feasibility.get("production_ready"):
+                        line += (
+                            f"; READY: execute with "
+                            f"[[EXECUTE_PRODUCTION: {goal.id}]]"
+                        )
                     lines.append(line)
             else:
                 lines.append("YOUR PRODUCTION GOALS: none yet.")
@@ -1675,8 +1766,160 @@ IMPORTANT RULES:
         text = re.sub(r'\s+', ' ', text).strip()
         return text
 
+    def _build_step_feedback(self, agent: Agent, action: dict,
+                             step: int, limit: int) -> str:
+        lines = [
+            f"RUNTIME FEEDBACK after your action step {step}/{limit} — the action "
+            "was applied immediately and the world state below is refreshed. "
+            "You may take another action now; fix any error, blocker, rejection, "
+            "inert/no-op result or missing verification before finishing."
+        ]
+        action_type = action.get("type")
+        if action_type:
+            lines.append(f"Action type: {action_type}")
+        if action.get("program_id") is not None:
+            lines.append(
+                f"Program id: {action.get('program_id')}"
+                + (f" (version {action.get('program_version')})"
+                   if action.get("program_version") is not None else "")
+            )
+        if action.get("duplicate_program"):
+            lines.append("Duplicate program detected; no new program was created.")
+        if action.get("duplicate_skipped"):
+            lines.append("Your message was a duplicate and was not posted.")
+        for key in (
+            "program_builds", "production_actions",
+            "production_execution_actions", "world_orders", "travel_orders",
+            "contract_actions", "focus_actions", "group_strategy_actions",
+            "news_actions", "order_actions", "delegation_actions",
+            "scratchpad_updates",
+        ):
+            values = action.get(key)
+            if values:
+                try:
+                    rendered = json.dumps(values, ensure_ascii=False, default=str)
+                except Exception:
+                    rendered = str(values)
+                lines.append(f"{key}: {rendered[:1800]}")
+        notes = []
+        for entry in action.get("_new_memory") or []:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("type") not in ("note", "plan"):
+                continue
+            content = self._sanitize_memory_text(entry.get("content") or "")
+            if content:
+                notes.append(content[:500])
+        if notes:
+            lines.append("Action result notes:")
+            for note in notes[-8:]:
+                lines.append(f"- {note}")
+        scratchpad = self._get_scratchpad(agent)
+        if scratchpad:
+            lines.append("Current working scratchpad:\n" + scratchpad[:1200])
+        lines.append(
+            "Next: if something needs correction or another step (for example "
+            "run a newly created program with its id, edit a failed/inert program, "
+            "or execute a production goal id just returned as READY), emit the "
+            "needed marker now. Do not repeat an already-applied marker. When the "
+            "task is done, send ONE concise final public message with no markers."
+        )
+        return "\n".join(lines)[:7000]
+
     async def think_and_respond(self, agent: Agent,
-                                critical_only: bool = False) -> dict | None:
+                                critical_only: bool = False,
+                                max_steps: int | None = None) -> dict | None:
+        """Bounded multi-action turn with immediate runtime feedback.
+
+        Each LLM response can contain actions; they are applied immediately and
+        the runtime returns structured results plus refreshed state for the next
+        step in the SAME wake turn, so the agent can verify, fix and continue
+        before posting its single final public message.
+        """
+        limit = (int(max_steps) if max_steps is not None
+                 else int(getattr(settings, "agent_action_steps", 6)))
+        limit = max(1, min(limit, 10))
+        aggregate_keys = (
+            "program_builds", "production_actions",
+            "production_execution_actions", "world_orders", "travel_orders",
+            "contract_actions", "focus_actions", "group_strategy_actions",
+            "news_actions", "order_actions", "delegation_actions",
+            "scratchpad_updates",
+        )
+        aggregated: dict[str, list] = {}
+        final_action = None
+        last_action = None
+        feedback = None
+        seen_signatures: set[str] = set()
+        steps_used = 0
+        memory_added = 0
+        for step in range(1, limit + 1):
+            action = await self._think_and_respond_single(
+                agent, critical_only=critical_only,
+                step_feedback=feedback,
+                defer_public_message=True,
+                step_index=step,
+            )
+            if not action:
+                break
+            steps_used = step
+            last_action = action
+            memory_added += int(action.get("memory_added") or 0)
+            for key in aggregate_keys:
+                values = action.get(key)
+                if values:
+                    aggregated.setdefault(key, []).extend(values)
+            had_markers = bool(action.get("_had_action_markers"))
+            sig = action.get("_marker_signature")
+            repeated = bool(sig and sig in seen_signatures)
+            if sig:
+                seen_signatures.add(sig)
+            if not had_markers or repeated or step >= limit:
+                final_action = action
+                break
+            feedback = self._build_step_feedback(agent, action, step, limit)
+            final_action = action
+        if final_action is None:
+            final_action = last_action
+        if final_action is None:
+            return None
+        result = dict(final_action)
+        for key, values in aggregated.items():
+            if values:
+                result[key] = values
+        deferred = final_action.get("_deferred_message") or {}
+        content = deferred.get("content")
+        if content:
+            message = Message(
+                sender_id=agent.id,
+                content=content,
+                message_type=deferred.get("message_type") or "chat",
+                extra_data=deferred.get("extra_data") or {},
+            )
+            self.session.add(message)
+            self._log_event("agent_message", agent.id, {
+                "message_len": len(content), "steps_used": steps_used,
+            })
+            result["content"] = content
+            try:
+                await self.session.commit()
+            except Exception:
+                pass
+        result["steps_used"] = steps_used
+        result["memory_added"] = memory_added
+        for internal_key in (
+            "_deferred_message", "_had_action_markers", "_marker_signature",
+            "_new_memory",
+        ):
+            result.pop(internal_key, None)
+        set_agent_idle(agent.id)
+        return result
+
+    async def _think_and_respond_single(self, agent: Agent,
+                                critical_only: bool = False,
+                                step_feedback: str | None = None,
+                                defer_public_message: bool = False,
+                                step_index: int = 1) -> dict | None:
         _ACTIVITY[agent.id] = {
             "status": "thinking",
             "stage": "thinking",
@@ -1687,7 +1930,8 @@ IMPORTANT RULES:
         recent_messages = await self._get_recent_messages(agent.id)
         new_memory = []
         goal_actions: list = []
-        self._log_event("agent_turn_start", agent.id, {"topic": agent.topic, "recent": len(recent_messages)})
+        if step_index <= 1:
+            self._log_event("agent_turn_start", agent.id, {"topic": agent.topic, "recent": len(recent_messages)})
         try:
             # Release SQLite's write lock immediately - the LLM generation below
             # can take minutes and must not hold an open write transaction.
@@ -1699,6 +1943,8 @@ IMPORTANT RULES:
             context = await self.build_context(
                 agent, recent_messages, critical_only=critical_only
             )
+            if step_feedback:
+                context.append({"role": "system", "content": step_feedback})
             if extra_sys:
                 context.append({"role": "system", "content": extra_sys})
             draft_parts: list[str] = []
@@ -1784,12 +2030,19 @@ IMPORTANT RULES:
             (m.group(1).strip(), m.group(2).strip(), m.group(3).strip())
             for m in BUILD_PROGRAM_RE.finditer(response or "")
         ]
+        scratchpad_reqs = [
+            ((m.group(1) or "SET").strip(), (m.group(2) or "").strip())
+            for m in SCRATCHPAD_RE.finditer(response or "")
+        ]
         news_reqs = [m.group(1).strip() for m in NEWS_RE.finditer(response or "")]
         order_reqs = [
             (m.group(1).strip(), m.group(2).strip())
             for m in ORDER_RE.finditer(response or "")
         ]
         produce_reqs = [m.group(1).strip() for m in PRODUCE_RE.finditer(response or "")]
+        execute_production_reqs = [
+            int(m.group(1)) for m in EXECUTE_PRODUCTION_RE.finditer(response or "")
+        ]
         delegate_reqs = [m.group(1).strip() for m in DELEGATE_RE.finditer(response or "")]
         move_reqs = [(m.group(1).strip(), m.group(2).strip()) for m in MOVE_RE.finditer(response or "")]
         if response:
@@ -1803,9 +2056,11 @@ IMPORTANT RULES:
             response = FOCUS_RE.sub('', response)
             response = GROUP_STRATEGY_RE.sub('', response)
             response = BUILD_PROGRAM_RE.sub('', response)
+            response = SCRATCHPAD_RE.sub('', response)
             response = NEWS_RE.sub('', response)
             response = ORDER_RE.sub('', response)
             response = PRODUCE_RE.sub('', response)
+            response = EXECUTE_PRODUCTION_RE.sub('', response)
             response = DELEGATE_RE.sub('', response)
             response = MOVE_RE.sub('', response)
             response = NEXT_AGENT_RE.sub('', response)
@@ -1868,6 +2123,25 @@ IMPORTANT RULES:
                 suppress = True
                 final_text = "I have nothing to add right now."
             action = {"type": "message", "content": final_text}
+        marker_payload = (
+            edit_req, program.get("name") if program else None,
+            program.get("code") if program else None,
+            plan_reqs, time_plan_reqs, loan_reqs, sign_reqs, repay_reqs,
+            trade_reqs, contract_reqs, focus_reqs, group_strategy_reqs,
+            build_program_reqs, news_reqs, order_reqs, produce_reqs,
+            execute_production_reqs, delegate_reqs, move_reqs,
+            scratchpad_reqs,
+        )
+        action["_marker_signature"] = repr(marker_payload)
+        action["_had_action_markers"] = bool(
+            program or edit_req or any((
+                plan_reqs, time_plan_reqs, loan_reqs, sign_reqs, repay_reqs,
+                trade_reqs, contract_reqs, focus_reqs, group_strategy_reqs,
+                build_program_reqs, news_reqs, order_reqs, produce_reqs,
+                execute_production_reqs, delegate_reqs, move_reqs,
+                scratchpad_reqs,
+            ))
+        )
         try:
             self._log_event(
                 "agent_action",
@@ -1930,14 +2204,21 @@ IMPORTANT RULES:
                 extra_data: dict = {"warnings": warnings} if warnings else {}
                 if insight:
                     extra_data["insight"] = insight
-                message = Message(
-                    sender_id=agent.id,
-                    content=action["content"],
-                    message_type="chat",
-                    extra_data=extra_data
-                )
-                self.session.add(message)
-                self._log_event("agent_message", agent.id, {"message_len": len(action["content"])})
+                if defer_public_message:
+                    action["_deferred_message"] = {
+                        "content": action["content"],
+                        "message_type": "chat",
+                        "extra_data": extra_data,
+                    }
+                else:
+                    message = Message(
+                        sender_id=agent.id,
+                        content=action["content"],
+                        message_type="chat",
+                        extra_data=extra_data
+                    )
+                    self.session.add(message)
+                    self._log_event("agent_message", agent.id, {"message_len": len(action["content"])})
         
         elif action["type"] == "create_program":
             existing = await self._has_identical_program(action["code"], action.get("name", ""))
@@ -1950,24 +2231,38 @@ IMPORTANT RULES:
                 })
                 existing_name = existing.name or "calculator"
                 existing_author = existing.author.name if existing.author else "another agent"
-                dup_message = Message(
-                    sender_id=agent.id,
-                    content=(
-                        f"A working program called '{existing_name}' (published earlier by {existing_author}) "
-                        f"already does exactly that. I won't re-publish a copy — I'll point everyone to it "
-                        f"or extend it with a real improvement instead."
-                    ),
-                    message_type="chat",
-                    extra_data={"duplicate_of_program": existing.id, "warnings": warnings} if warnings else {"duplicate_of_program": existing.id}
+                dup_content = (
+                    f"A working program called '{existing_name}' (published earlier by {existing_author}) "
+                    f"already does exactly that. I won't re-publish a copy — I'll point everyone to it "
+                    f"or extend it with a real improvement instead."
                 )
-                self.session.add(dup_message)
+                dup_extra = ({"duplicate_of_program": existing.id, "warnings": warnings}
+                             if warnings else {"duplicate_of_program": existing.id})
+                if defer_public_message:
+                    action["_deferred_message"] = {
+                        "content": dup_content, "message_type": "chat",
+                        "extra_data": dup_extra,
+                    }
+                else:
+                    dup_message = Message(
+                        sender_id=agent.id, content=dup_content,
+                        message_type="chat", extra_data=dup_extra
+                    )
+                    self.session.add(dup_message)
                 await self._apply_goal_actions(self._dedupe_goal_actions(goal_actions), agent.id)
                 agent.last_active = datetime.utcnow()
                 await self._append_memory(agent, new_memory)
                 await self.session.commit()
                 set_agent_outcome(agent.id, "program_duplicate")
                 set_agent_idle(agent.id)
-                return {**action, "private_note": private_note, "memory_added": len(new_memory), "duplicate_program": True}
+                return {
+                    **action, "private_note": private_note,
+                    "memory_added": len(new_memory), "duplicate_program": True,
+                    "program_id": existing.id,
+                    "_had_action_markers": True,
+                    "_marker_signature": action.get("_marker_signature") or f"dup:{action.get('name')}",
+                    "_new_memory": list(new_memory),
+                }
 
             code_error = None
             try:
@@ -1998,17 +2293,27 @@ IMPORTANT RULES:
                     problem=problem_text
                 ))
                 reject_code_snippet = action["code"][:900]
-                reject_message = Message(
-                    sender_id=agent.id,
-                    content=(
-                        f"I tried to publish program '{action['name']}', but my draft had a problem: {problem_text}. "
-                        f"I'll fix it and share the corrected version right away.\n\n"
-                        f"[REJECTED DRAFT CODE]\n{reject_code_snippet}\n[/REJECTED DRAFT CODE]"
-                    ),
-                    message_type="chat",
-                    extra_data={"warnings": warnings, "rejected_code": action["code"], "rejected_problem": problem_text} if warnings else {"rejected_code": action["code"], "rejected_problem": problem_text}
+                reject_content = (
+                    f"I tried to publish program '{action['name']}', but my draft had a problem: {problem_text}. "
+                    f"I'll fix it and share the corrected version right away.\n\n"
+                    f"[REJECTED DRAFT CODE]\n{reject_code_snippet}\n[/REJECTED DRAFT CODE]"
                 )
-                self.session.add(reject_message)
+                reject_extra = (
+                    {"warnings": warnings, "rejected_code": action["code"], "rejected_problem": problem_text}
+                    if warnings else
+                    {"rejected_code": action["code"], "rejected_problem": problem_text}
+                )
+                if defer_public_message:
+                    action["_deferred_message"] = {
+                        "content": reject_content, "message_type": "chat",
+                        "extra_data": reject_extra,
+                    }
+                else:
+                    reject_message = Message(
+                        sender_id=agent.id, content=reject_content,
+                        message_type="chat", extra_data=reject_extra
+                    )
+                    self.session.add(reject_message)
                 _ACTIVITY[agent.id]["outcome"] = "program_rejected"
             else:
                 program = Program(
@@ -2021,6 +2326,8 @@ IMPORTANT RULES:
                 self._log_event("program_created", agent.id, {"name": action["name"], "purpose": action.get("purpose", "")})
                 await self.session.flush()
                 await ProgramService(self.session).record_version(program, agent.id, change_note="created")
+                action["program_id"] = program.id
+                action["program_version"] = program.version
                 await self._smoke_test_new_program(program, agent.id, new_memory)
 
                 share_message = Message(
@@ -2076,16 +2383,25 @@ IMPORTANT RULES:
                     self._log_event("program_edit_rejected", agent.id, {
                         "name": action["name"], "problem": problem_text
                     })
-                    reject_message = Message(
-                        sender_id=agent.id,
-                        content=(
-                            f"I tried to fix program '{target.name}' (id {target.id}), but my corrected code still had a "
-                            f"problem: {problem_text}. I'll fix it and share the corrected version right away."
-                        ),
-                        message_type="chat",
-                        extra_data={"warnings": warnings, "rejected_problem": problem_text} if warnings else {"rejected_problem": problem_text}
+                    reject_content = (
+                        f"I tried to fix program '{target.name}' (id {target.id}), but my corrected code still had a "
+                        f"problem: {problem_text}. I'll fix it and share the corrected version right away."
                     )
-                    self.session.add(reject_message)
+                    reject_extra = (
+                        {"warnings": warnings, "rejected_problem": problem_text}
+                        if warnings else {"rejected_problem": problem_text}
+                    )
+                    if defer_public_message:
+                        action["_deferred_message"] = {
+                            "content": reject_content, "message_type": "chat",
+                            "extra_data": reject_extra,
+                        }
+                    else:
+                        reject_message = Message(
+                            sender_id=agent.id, content=reject_content,
+                            message_type="chat", extra_data=reject_extra
+                        )
+                        self.session.add(reject_message)
                     _ACTIVITY[agent.id]["outcome"] = "program_rejected"
                 else:
                     updated = await ProgramService(self.session).update_program(
@@ -2102,6 +2418,8 @@ IMPORTANT RULES:
                             "program_id": updated.id, "name": updated.name, "version": updated.version
                         })
                         await self.session.flush()
+                        action["program_id"] = updated.id
+                        action["program_version"] = updated.version
                         await self._smoke_test_new_program(updated, agent.id, new_memory)
                         edit_message = Message(
                             sender_id=agent.id,
@@ -2123,6 +2441,8 @@ IMPORTANT RULES:
                         })
                         _ACTIVITY[agent.id]["outcome"] = "program_edited"
         
+        scratchpad_updates = self._apply_scratchpad(agent, scratchpad_reqs, new_memory)
+        action["scratchpad_updates"] = scratchpad_updates
         world_orders = await self._apply_world_directives(agent, plan_reqs, time_plan_reqs, new_memory)
         action["world_orders"] = world_orders
         travel_orders = await self._apply_travel_directives(agent, move_reqs, new_memory)
@@ -2150,6 +2470,10 @@ IMPORTANT RULES:
             agent, produce_reqs, new_memory
         )
         action["production_actions"] = production_actions
+        production_execution_actions = await self._apply_production_execution(
+            agent, execute_production_reqs, new_memory
+        )
+        action["production_execution_actions"] = production_execution_actions
         delegation_actions = await self._apply_production_delegations(
             agent, delegate_reqs, new_memory
         )
@@ -2159,6 +2483,7 @@ IMPORTANT RULES:
         await self._apply_goal_actions(self._dedupe_goal_actions(goal_actions), agent.id)
         await self.session.commit()
         
+        action["_new_memory"] = list(new_memory)
         set_agent_idle(agent.id)
         return {**action, "private_note": private_note, "memory_added": len(new_memory)}
 
@@ -3000,6 +3325,113 @@ IMPORTANT RULES:
             })
         return results
 
+    async def _apply_production_execution(self, agent: Agent, goal_ids: list[int],
+                                          new_memory: list) -> list[dict]:
+        if not goal_ids:
+            return []
+        from app.models.models import ProductionGoal
+        from app.services.production_service import ProductionService, ProductionError
+
+        service = ProductionService(self.session)
+        now_iso = datetime.utcnow().isoformat()
+        results: list[dict] = []
+        seen: set[int] = set()
+        for goal_id in goal_ids:
+            if goal_id in seen:
+                continue
+            seen.add(goal_id)
+            goal = await self.session.get(ProductionGoal, goal_id)
+            if goal is None:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"I tried to execute production goal #{goal_id}, but it does not exist.",
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "execute_production", "ok": False,
+                    "goal_id": goal_id, "error": "goal not found",
+                })
+                continue
+            if goal.controller_agent_id != agent.id:
+                new_memory.append({
+                    "type": "note",
+                    "content": (
+                        f"I tried to execute production goal #{goal_id}, but it belongs "
+                        "to another controller."
+                    ),
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "execute_production", "ok": False,
+                    "goal_id": goal_id,
+                    "error": "production goal belongs to another controller",
+                })
+                continue
+            if goal.status == "verified":
+                new_memory.append({
+                    "type": "note",
+                    "content": f"Production goal #{goal_id} is already verified.",
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "execute_production", "ok": True,
+                    "goal_id": goal_id, "status": "verified",
+                    "already_verified": True,
+                })
+                continue
+            try:
+                executed = await service.execute_goal(goal_id, commit=False)
+            except (ProductionError, ValueError) as exc:
+                new_memory.append({
+                    "type": "note",
+                    "content": (
+                        f"Could not execute production goal #{goal_id}: {exc}"
+                    ),
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "execute_production", "ok": False,
+                    "goal_id": goal_id, "error": str(exc),
+                })
+                continue
+            result_data = dict(executed.get("result") or {})
+            verified = bool(result_data.get("verification_passed"))
+            produced_qty = result_data.get("produced_quantity")
+            status = executed.get("status") or ("verified" if verified else "failed")
+            results.append({
+                "action": "execute_production", "ok": True,
+                "goal_id": goal_id, "title": executed.get("title"),
+                "status": status, "verified": verified,
+                "output_resource": executed.get("output_resource"),
+                "produced_quantity": produced_qty,
+                "output_unit": executed.get("output_unit"),
+                "simulated_minutes": result_data.get("simulated_minutes"),
+                "error": result_data.get("error"),
+            })
+            if verified:
+                new_memory.append({
+                    "type": "plan",
+                    "content": (
+                        f"Production goal #{goal_id} '{executed.get('title')}' "
+                        f"verified: produced {produced_qty:g} "
+                        f"{executed.get('output_unit')} {executed.get('output_resource')}"
+                        if isinstance(produced_qty, (int, float)) else
+                        f"Production goal #{goal_id} '{executed.get('title')}' verified."
+                    ),
+                    "created_at": now_iso,
+                })
+            else:
+                new_memory.append({
+                    "type": "note",
+                    "content": (
+                        f"Production goal #{goal_id} '{executed.get('title')}' ran "
+                        f"but verification failed"
+                        + (f": {result_data.get('error')}" if result_data.get("error") else "")
+                    ),
+                    "created_at": now_iso,
+                })
+        return results
+
     @staticmethod
     def _parse_delegate_spec(spec: str) -> dict | None:
         text = (spec or "").strip()
@@ -3388,7 +3820,27 @@ IMPORTANT RULES:
                 continue
             memory.append(entry)
             existing.add((entry.get("type"), entry.get("content")))
-        agent.memory = memory[-settings.memory_limit:]
+        limit = max(1, int(getattr(settings, "memory_limit", 120)))
+        latest_scratch = next(
+            (m for m in reversed(memory)
+             if isinstance(m, dict) and m.get("type") == "scratchpad"),
+            None,
+        )
+        latest_strategy = next(
+            (m for m in reversed(memory)
+             if isinstance(m, dict) and m.get("type") == "strategy"),
+            None,
+        )
+        regular = [
+            m for m in memory
+            if m is not latest_scratch and m is not latest_strategy
+        ]
+        trimmed = regular[-limit:]
+        if latest_strategy is not None:
+            trimmed.append(latest_strategy)
+        if latest_scratch is not None:
+            trimmed.append(latest_scratch)
+        agent.memory = trimmed
 
     async def _real_mentions(self, content: str) -> list[str]:
         if not content:
@@ -3475,7 +3927,12 @@ IMPORTANT RULES:
             # stripping. The keyword may sit after an extra '[' (double brackets) and is
             # often followed by '_' (RUN_PROGRAM), so match it anywhere inside the
             # brackets with a permissive suffix instead of a plain \b.
-            re.compile(r'^\[(?![^\]]*?(?:GOAL|RUN|EDIT|FIX|UPDATE|REPAIR|INSIGHT|NEXT|CREATE)(?:[_:\s\]\[-]|$))([^\]]+)\]:?\s*'),
+            re.compile(
+                r'^\[(?![^\]]*?(?:GOAL|RUN|EDIT|FIX|UPDATE|REPAIR|INSIGHT|NEXT|'
+                r'CREATE|EXECUTE|PRODUCE|DELEGATE|SCRATCHPAD|GROUP|BUILD|ORDER|'
+                r'NEWS|MOVE|TRAVEL|FOCUS|PLAN|TIME|LOAN|TRADE|CONTRACT|SIGN|'
+                r'REPAY)(?:[_:\s\]\[-]|$))([^\]]+)\]:?\s*'
+            ),
             re.compile(r'^(Agent[_ ]?\d+):\s*'),
             re.compile(r'^([A-Z][a-z]+(?: [A-Z][a-z]+)?):\s*'),
         ]

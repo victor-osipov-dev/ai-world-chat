@@ -16,7 +16,14 @@ class Settings(BaseSettings):
     n_batch: int = 2048
     temperature: float = 0.8
     max_tokens: int = 768
-    memory_limit: int = 30
+    # Long-term private memory retained per agent (scratchpad + latest strategy
+    # are preserved separately; this caps ordinary memory entries).
+    memory_limit: int = 120
+    memory_prompt_items: int = 14
+    # Bounded multi-action loop inside one wake turn: after each action the
+    # runtime immediately returns its result and refreshed world state so the
+    # agent can verify, fix and continue before its final public message.
+    agent_action_steps: int = 6
     jcode_command: str = "jcode"
     jcode_run_args: str = "run --model {model}"
     jcode_model: str = "Iceman Contributor Free"

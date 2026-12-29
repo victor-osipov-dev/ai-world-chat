@@ -411,7 +411,8 @@ def _compact_wake_action(action: dict | None) -> dict | None:
         "memory_added", "duplicate_skipped", "private_note", "name", "purpose",
         "edit_id", "world_orders", "travel_orders", "contract_actions",
         "focus_actions", "news_actions", "order_actions", "production_actions",
-        "delegation_actions",
+        "delegation_actions", "production_execution_actions",
+        "program_builds", "scratchpad_updates", "steps_used",
     )
     return {
         key: _compact_value(action[key])
