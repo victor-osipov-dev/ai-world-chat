@@ -223,6 +223,54 @@ class LedgerService:
             initiator_agent_id=initiator_agent_id, sim_minute=sim_minute, meta=meta,
         )
 
+    async def redistribute(self, account_id: int, target_account_ids: list[int],
+                           kind: str = "transfer", description: str = "",
+                           sim_minute: int = 0, initiator_agent_id: int | None = None,
+                           meta: dict | None = None) -> LedgerTransaction | None:
+        """Move the full positive balance to one or more accounts in one tx.
+
+        Used for inheritance/estate settlement. The source is debited exactly
+        its balance and every credit share is computed so entries sum to zero.
+        """
+        src = await self.get_account(account_id)
+        if not src:
+            raise LedgerError("Account not found")
+        if src.owner_type == WORLD_SOURCE:
+            raise LedgerError("Cannot redistribute from world_source")
+        total = round(float(src.balance or 0.0), 6)
+        if total <= EPS:
+            return None
+        targets: list[Account] = []
+        seen = {src.id}
+        for target_id in target_account_ids:
+            if int(target_id) in seen:
+                continue
+            dst = await self.get_account(int(target_id))
+            if not dst:
+                continue
+            if dst.resource_type != src.resource_type:
+                raise LedgerError("Resource types do not match")
+            if dst.owner_type == WORLD_SOURCE:
+                continue
+            seen.add(dst.id)
+            targets.append(dst)
+        if not targets:
+            return None
+        share = round(total / len(targets), 6)
+        moves: list[tuple[Account, float]] = [(src, -total)]
+        allocated = 0.0
+        for index, dst in enumerate(targets):
+            amount = round(total - allocated, 6) if index == len(targets) - 1 else share
+            allocated = round(allocated + amount, 6)
+            if amount > 0:
+                moves.append((dst, amount))
+        if len(moves) < 2:
+            return None
+        return await self._record_transaction(
+            kind, moves, description=description,
+            initiator_agent_id=initiator_agent_id, sim_minute=sim_minute, meta=meta,
+        )
+
     async def consume(self, account_id: int, amount: float, description: str = "",
                       sim_minute: int = 0, initiator_agent_id: int | None = None) -> LedgerTransaction:
         """Consume resource from an account (returns it to the world source sink)."""

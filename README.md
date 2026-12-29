@@ -1471,7 +1471,32 @@ python scripts/run_progress_dashboard.py \
   humans/crew, keeps energy and receives no cordage; follow-up block appears
   in the prompt with cordage and `plant_fiber` facts.
 
-## Stage 46+ — remaining future directions
+## Stage 47: production anti-stall, widow re-pairing and estates
+
+- **Registry-bound production follow-up**: `PRODUCTION FOLLOW-UP` now walks
+  missing inputs (and consumable equipment slots such as the `cutting_edge`
+  obsidian flake for `shape_wood_shaft`) back through registered verified
+  producers, listing the next executable upstream process (for example
+  `knap_obsidian_flake` before `shape_wood_shaft` before `assemble_stone_axe`).
+  The prompt explicitly forbids inventing measurement protocols or waiting
+  for a test that is not a registered process, and the scratchpad reminder
+  repeats that an unbacked pending test is not a real precondition.
+- **Widow re-pairing**: dead spouses no longer block reproduction. Surviving
+  partners are unbound on death, dead links are cleaned during conception,
+  and unpartnered/widowed adults can form new pairs under the existing serial
+  monogamy rule.
+- **Estates through the ledger**: `LedgerService.redistribute` (single
+  balanced transaction) and `DemographyService._settle_estates` transfer
+  unsettled holdings of dead humans to living heirs: spouse, then children,
+  then parents, then same-controller community, then any working-age
+  residents of the same region (equal split). The catch-up pass also settles
+  legacy dead accounts from existing saves without minting resources; it
+  records an `estate_settled` event.
+- Tests: `tests/test_stage47.py` (3 tests) — missing prerequisite chain and
+  anti-invented-test wording; dead-spouse widow pairs and conceives; legacy
+  estate to spouse and community split, dead accounts zero, balanced ledger.
+
+## Stage 47+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently
 settled at dispatch), pack-animal veterinary care/feed between trips,

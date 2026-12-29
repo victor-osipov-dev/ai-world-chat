@@ -16,6 +16,94 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+
+def _primary_output(proc):
+    return next((f for f in proc.outputs if f.role == "output"), None)
+
+
+def _format_flow_inputs(proc) -> str:
+    inputs = [f for f in proc.inputs]
+    if not inputs:
+        return "no inputs"
+    return ", ".join(
+        f"{f.resource} {float(f.amount):g}{f.unit}" for f in inputs
+    )
+
+
+def _missing_resource_chain(resource, need, unit, available, producers,
+                            depth, seen):
+    producer = producers.get(resource)
+    if producer is None or producer.id in seen or depth >= 3:
+        return (
+            f"{resource} ({need:g}{unit}, no verified producer)",
+            [],
+        )
+    child_missing, child_executable = _production_prereq_chain(
+        producer, available, producers, depth + 1, seen,
+    )
+    if child_missing:
+        text = (
+            f"{resource} -> {producer.id} "
+            f"(inputs: {_format_flow_inputs(producer)}) needs "
+            + "; ".join(child_missing)
+        )
+    else:
+        text = (
+            f"{resource} -> {producer.id} "
+            f"(inputs available now: {_format_flow_inputs(producer)})"
+        )
+    executable = list(child_executable)
+    if not child_missing and producer.id not in executable:
+        executable.append(producer.id)
+    return text, executable
+
+
+def _production_prereq_chain(proc, available, producers, depth=0, seen=None):
+    """Return (missing descriptions, executable process ids) for a process.
+
+    Walks only backwards through registered verified producers, including
+    consumable equipment slots, so the prompt can show which upstream
+    process is executable right now instead of inventing an unexecutable test.
+    """
+    seen = set(seen or ()) | {proc.id}
+    missing: list[str] = []
+    executable: list[str] = []
+    for flow in proc.inputs:
+        resource = flow.resource
+        need = float(flow.amount)
+        if float(available.get(resource, 0.0)) + 1e-9 >= need:
+            continue
+        text, steps = _missing_resource_chain(
+            resource, need, flow.unit, available, producers, depth, seen,
+        )
+        missing.append(text)
+        for step in steps:
+            if step not in executable:
+                executable.append(step)
+    for slot in getattr(proc, "equipment", None) or []:
+        options = list(getattr(slot, "options", None) or [])
+        if not options:
+            continue
+        if any(
+            float(available.get(o.resource, 0.0)) + 1e-9 >= float(o.amount)
+            for o in options
+        ):
+            continue
+        chosen = next(
+            (o for o in options if o.resource in producers), options[0],
+        )
+        text, steps = _missing_resource_chain(
+            chosen.resource, float(chosen.amount), chosen.unit,
+            available, producers, depth, seen,
+        )
+        slot_name = getattr(slot, "slot", None)
+        missing.append(f"{slot_name}: {text}" if slot_name else text)
+        for step in steps:
+            if step not in executable:
+                executable.append(step)
+    return missing, executable
+
+
 _ACTIVITY: dict[int, dict] = {}
 
 # Markers MUST be bracketed ([GOAL ADD]) or bare only when followed by a colon
@@ -410,7 +498,7 @@ This updates the published program in place and bumps its version. Use it ONLY f
 
 [[EXECUTE_PRODUCTION: <goal_id>]]
 
-A verified product is a milestone, not the end. Inspect the real output, test or use it, record the result in your scratchpad or message, and turn an agreed next step into another concrete [[PRODUCE: ...]] goal (then [[EXECUTE_PRODUCTION: id]] when READY) without waiting many turns. Do not spend wake after wake only discussing a test protocol; execute the next concrete step when it is feasible. Dependents below weaning age are not assigned production labor or output ownership.
+A verified product is a milestone, not the end. Inspect the real output and use it in the next registered verified process (for example assemble_stone_axe consumes cordage and stone_blade), or produce the missing prerequisite with another registered process. Only tests or uses that are real verified processes in the registry are executable in this world: never invent a measurement protocol (such as a load test) and never treat a pending invented test as a precondition. Record only real results from the ledger or world state in your scratchpad or message, and turn the next verified step into a concrete [[PRODUCE: ...]] goal (then [[EXECUTE_PRODUCTION: id]] when READY) without waiting many turns. Do not spend wake after wake repeating a test or protocol: if no registered test process exists, skip the test and execute the next registered process. Dependents below weaning age are not assigned production labor or output ownership.
 
 - Delegate a production task to another controller by a ledger-backed contract (optional payment is locked in escrow and released only when the supplier's verified product is delivered). Use this marker (an ACTION, never posted to chat):
 
@@ -878,6 +966,10 @@ IMPORTANT RULES:
             "edit with [[SCRATCHPAD: text]], append with "
             "[[SCRATCHPAD APPEND: text]], clear with [[SCRATCHPAD CLEAR]]):\n"
             + (current if current else "(empty)")
+            + "\n(Reminder: only verified registry processes are executable. "
+            "A pending or awaited test/protocol that is not a registered "
+            "process and has no ledger transaction is not a real precondition; "
+            "do not wait for it - proceed with the next verified process now.)"
         )
 
     async def _group_state_block(self, humans: list, all_humans: list) -> str:
@@ -1383,6 +1475,11 @@ IMPORTANT RULES:
                 processes = [
                     p for p in default_registry().all() if p.verified
                 ]
+                producers: dict[str, object] = {}
+                for proc in processes:
+                    out = _primary_output(proc)
+                    if out and out.resource not in producers:
+                        producers[out.resource] = proc
                 follow_lines: list[str] = []
                 for res, qty in sorted(
                     own_balances.items(), key=lambda kv: -kv[1]
@@ -1390,13 +1487,11 @@ IMPORTANT RULES:
                     if res in ("water", "air") or len(follow_lines) >= 4:
                         continue
                     uses = []
+                    use_procs = []
                     for proc in processes:
                         if not any(flow.resource == res for flow in proc.inputs):
                             continue
-                        out = next(
-                            (f for f in proc.outputs if f.role == "output"),
-                            None,
-                        )
+                        out = _primary_output(proc)
                         if not out:
                             continue
                         other = [
@@ -1408,11 +1503,29 @@ IMPORTANT RULES:
                         uses.append(
                             f"{proc.id} -> {out.resource} ({out.unit}){suffix}"
                         )
+                        use_procs.append(proc)
                     if uses:
-                        follow_lines.append(
+                        chain_notes = []
+                        for proc in use_procs[:2]:
+                            missing, executable = _production_prereq_chain(
+                                proc, available, producers,
+                            )
+                            if missing:
+                                next_txt = (
+                                    ", ".join(executable)
+                                    if executable else "none"
+                                )
+                                chain_notes.append(
+                                    f"{proc.id}: next executable {next_txt}; "
+                                    "missing " + "; ".join(missing)
+                                )
+                        line = (
                             f"- You hold {res} {qty:.2f}; uses: "
                             + "; ".join(uses[:2])
                         )
+                        if chain_notes:
+                            line += " | " + " | ".join(chain_notes)
+                        follow_lines.append(line)
                 ready_count = 0
                 for proc in processes:
                     if ready_count >= 4:
@@ -1424,9 +1537,7 @@ IMPORTANT RULES:
                         for f in proc.inputs
                     ):
                         continue
-                    out = next(
-                        (f for f in proc.outputs if f.role == "output"), None
-                    )
+                    out = _primary_output(proc)
                     if not out:
                         continue
                     inputs_txt = ", ".join(
@@ -1445,10 +1556,15 @@ IMPORTANT RULES:
                     )
                     lines.extend(follow_lines[:8])
                     lines.append(
-                        "After a verified product: test/use it, record the result "
-                        "in the scratchpad, and turn the agreed next step into a "
-                        "concrete [[PRODUCE: ...]] goal plus [[EXECUTE_PRODUCTION: id]] "
-                        "when READY instead of only discussing it for many turns."
+                        "After a verified product: use it in a registered verified "
+                        "process (for example assemble_stone_axe consumes cordage "
+                        "and stone_blade) or produce the missing prerequisite with "
+                        "the listed upstream process; do not invent a measurement "
+                        "test and do not wait for a test that is not a verified "
+                        "process. Record only real ledger results in the scratchpad, "
+                        "then turn the next step into a concrete [[PRODUCE: ...]] "
+                        "goal plus [[EXECUTE_PRODUCTION: <goal_id>]] when READY. "
+                        "Do not repeat the same pending protocol wake after wake."
                     )
             except Exception:
                 logger.debug("producible outputs listing failed", exc_info=True)

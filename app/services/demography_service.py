@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.parameters import MINUTES_PER_DAY, MINUTES_PER_YEAR
-from app.models.models import Human, Region, WorldEvent, EventLog
+from app.models.models import Account, Human, Region, WorldEvent, EventLog
 from app.services.scenario_service import ScenarioService
 
 
@@ -43,6 +43,7 @@ class DemographyService:
             "births": [],
             "deaths": [],
             "conceptions": [],
+            "inheritances": [],
         }
         if days <= 0:
             return summary
@@ -85,10 +86,12 @@ class DemographyService:
         deaths = await self._mortality(alive, end_minute, chunk_days, settings)
         survivors = [h for h in alive if h.alive]
         births = await self._deliver_pregnancies(survivors, end_minute, settings)
+        inheritances = await self._settle_estates(end_minute)
         conceptions = await self._conceptions(survivors, end_minute, chunk_days, settings)
         summary["deaths"].extend(deaths)
         summary["births"].extend(births)
         summary["conceptions"].extend(conceptions)
+        summary["inheritances"].extend(inheritances)
 
     # ---------- internals ----------
 
@@ -137,6 +140,12 @@ class DemographyService:
                 continue
             human.alive = False
             human.health = 0.0
+            # A living partner is widowed and may form a new pair; the dead
+            # person's spouse_id is kept for estate settlement/kinship history.
+            if human.spouse_id:
+                partner = await self.session.get(Human, int(human.spouse_id))
+                if partner and partner.alive and partner.spouse_id == human.id:
+                    partner.spouse_id = None
             deaths.append({
                 "human_id": human.id,
                 "name": human.name,
@@ -278,6 +287,130 @@ class DemographyService:
             ))
         return births
 
+    def _heirs_for(self, deceased: Human, living: list[Human]) -> list[Human]:
+        """Intestate inheritance order: spouse, children, parents, community.
+
+        Community heirs are living working-age members of the same settlement;
+        the same controller's people inherit first, then any other residents.
+        No resources are minted: the ledger only moves the deceased's balances.
+        """
+        from app.core.parameters import get as param
+
+        living_ids = {h.id for h in living}
+        if deceased.spouse_id and int(deceased.spouse_id) in living_ids:
+            return [h for h in living if h.id == int(deceased.spouse_id)]
+        children = [
+            h for h in living
+            if h.mother_id == deceased.id or h.father_id == deceased.id
+        ]
+        if children:
+            return children
+        parents: list[Human] = []
+        for parent_id in (deceased.mother_id, deceased.father_id):
+            if parent_id and int(parent_id) in living_ids:
+                parent = next(h for h in living if h.id == int(parent_id))
+                if parent not in parents:
+                    parents.append(parent)
+        if parents:
+            return parents
+        if deceased.region_id is None:
+            return []
+        weaning_age = float(param("human.weaning_age_years"))
+        capable = [
+            h for h in living
+            if h.region_id == deceased.region_id
+            and float(h.age_years or 0.0) >= weaning_age
+        ]
+        same_controller = [
+            h for h in capable
+            if h.controller_agent_id == deceased.controller_agent_id
+        ]
+        if same_controller:
+            return same_controller
+        return capable
+
+    async def _settle_estates(self, minute: int) -> list[dict]:
+        """Transfer unsettled estates of dead humans to living heirs.
+
+        Runs for newly dead people and also catches up any existing dead
+        accounts from earlier saves, so no stock stays locked forever.
+        """
+        from app.services.ledger_service import LedgerService
+
+        all_humans = list((await self.session.execute(
+            select(Human).order_by(Human.id)
+        )).scalars().all())
+        living = [h for h in all_humans if h.alive]
+        dead = [h for h in all_humans if not h.alive]
+        if not dead or not living:
+            return []
+        dead_ids = [h.id for h in dead]
+        accounts = list((await self.session.execute(
+            select(Account).where(
+                Account.owner_type == "human",
+                Account.owner_id.in_(dead_ids),
+                Account.balance > 0,
+            )
+        )).scalars().all())
+        if not accounts:
+            return []
+        by_owner: dict[int, list[Account]] = {}
+        for account in accounts:
+            by_owner.setdefault(account.owner_id, []).append(account)
+        ledger = LedgerService(self.session)
+        settled: list[dict] = []
+        for deceased in dead:
+            estates = by_owner.get(deceased.id)
+            if not estates:
+                continue
+            heirs = self._heirs_for(deceased, living)
+            if not heirs:
+                continue
+            moved: dict[str, float] = {}
+            for account in estates:
+                amount = round(float(account.balance or 0.0), 6)
+                if amount <= 0:
+                    continue
+                target_ids = []
+                for heir in heirs:
+                    target = await ledger.get_or_create_account(
+                        "human", heir.id, account.resource_type, account.unit,
+                    )
+                    target_ids.append(target.id)
+                tx = await ledger.redistribute(
+                    account.id, target_ids, kind="inheritance",
+                    description=(
+                        f"Estate of {deceased.name} inherited by "
+                        + ", ".join(h.name for h in heirs)
+                    ),
+                    sim_minute=minute,
+                    meta={
+                        "deceased_id": deceased.id,
+                        "heir_ids": [h.id for h in heirs],
+                        "resource": account.resource_type,
+                    },
+                )
+                if tx:
+                    moved[account.resource_type] = round(
+                        moved.get(account.resource_type, 0.0) + amount, 6,
+                    )
+            if not moved:
+                continue
+            payload = {
+                "human_id": deceased.id,
+                "human_name": deceased.name,
+                "heir_ids": [h.id for h in heirs],
+                "heir_names": [h.name for h in heirs],
+                "resources": moved,
+            }
+            self.session.add(EventLog(
+                event_type="estate_settled",
+                agent_id=deceased.controller_agent_id,
+                payload=payload,
+            ))
+            settled.append(payload)
+        return settled
+
     async def _conceptions(self, humans: list[Human], minute: int, days: float,
                            settings: dict) -> list[dict]:
         base = float(settings["demography.base_conception_chance"])
@@ -297,6 +430,13 @@ class DemographyService:
 
         fathers: dict = {}
         mothers: list[Human] = []
+        # A spouse who died no longer binds the survivor: widows and widowers
+        # are available for a new pair bond (serial monogamy). This also
+        # repairs existing runs where old spouse_id values point to the dead.
+        alive_ids = {h.id for h in humans if h.alive}
+        for human in humans:
+            if human.alive and human.spouse_id and int(human.spouse_id) not in alive_ids:
+                human.spouse_id = None
         for human in humans:
             if not human.alive or float(human.health or 0.0) < health_min:
                 continue
