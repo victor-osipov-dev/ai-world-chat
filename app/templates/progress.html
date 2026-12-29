@@ -420,8 +420,33 @@
     let timer = null;
     let inFlight = false;
     let lastData = null;
+    const htmlCache = new WeakMap();
 
     const $ = (id) => document.getElementById(id);
+
+    // Do not replace DOM nodes that contain the user's current text selection.
+    // Updates are skipped for that node and applied on a later poll once the
+    // selection is cleared, so copying/reading text never loses the highlight.
+    function selectionInside(el) {
+        if (!el || !window.getSelection) return false;
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+        const text = sel.toString();
+        if (!text || !text.trim()) return false;
+        for (let i = 0; i < sel.rangeCount; i++) {
+            const range = sel.getRangeAt(i);
+            if (el === range.commonAncestorContainer
+                || el.contains(range.commonAncestorContainer)
+                || el.contains(range.startContainer)
+                || el.contains(range.endContainer)) {
+                return true;
+            }
+            try {
+                if (range.intersectsNode && range.intersectsNode(el)) return true;
+            } catch (_) { /* ignore old browsers */ }
+        }
+        return false;
+    }
     const esc = (value) => String(value ?? "")
         .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;").replaceAll('"', "&quot;")
@@ -477,11 +502,21 @@
     }
     function setText(id, value) {
         const el = $(id);
-        if (el) el.textContent = value ?? "—";
+        if (!el) return;
+        const next = value ?? "—";
+        if (selectionInside(el)) return;
+        if (el.textContent === next) return;
+        el.textContent = next;
+        htmlCache.delete(el);
     }
     function setHTML(id, html) {
         const el = $(id);
-        if (el) el.innerHTML = html;
+        if (!el) return;
+        const next = html ?? "";
+        if (selectionInside(el)) return;
+        if (htmlCache.has(el) && htmlCache.get(el) === next) return;
+        el.innerHTML = next;
+        htmlCache.set(el, next);
     }
 
     function countTotal(counts) {
@@ -509,7 +544,7 @@
         }));
         const all = clean.flatMap(s => s.points);
         if (!all.length) {
-            el.innerHTML = '<div class="chart-empty">Нет данных для графика</div>';
+            setHTML(containerId, '<div class="chart-empty">Нет данных для графика</div>');
             return;
         }
         const W = 620, H = 235;
@@ -567,11 +602,11 @@
             const lastLabel = opts.valueFormat ? opts.valueFormat(last.y) : fmtNum(last.y, 2);
             return `<span class="item"><span class="swatch" style="background:${s.color}"></span>${esc(s.name)} <span class="last">${esc(lastLabel)}</span></span>`;
         }).join("");
-        el.innerHTML = `<div class="legend">${legend}</div>
+        setHTML(containerId, `<div class="legend">${legend}</div>
             <div class="chart-svg-wrap">
             <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || containerId)}">
                 ${grid}${xGrid}${paths}
-            </svg></div>`;
+            </svg></div>`);
     }
 
     // ---------- render sections ----------
@@ -590,13 +625,16 @@
             `пройдено ${fmtNum(p.elapsed_days, 1)} из ${fmtNum(p.total_days, 0)} игровых дней`
         );
         const fraction = p.fraction === null || p.fraction === undefined ? 0 : p.fraction;
-        $("progress-fill").style.width = `${Math.max(0, Math.min(100, fraction * 100)).toFixed(2)}%`;
+        const fill = $("progress-fill");
+        const nextWidth = `${Math.max(0, Math.min(100, fraction * 100)).toFixed(2)}%`;
+        if (fill && fill.style.width !== nextWidth) fill.style.width = nextWidth;
         setText("progress-pct", p.percent === null || p.percent === undefined ? "—" : `${fmtNum(p.percent, 2)}%`);
 
         const badge = $("phase-badge");
         const status = phase.status || "unknown";
-        badge.className = `phase-badge ${status}`;
-        badge.textContent = phase.label || status;
+        const nextBadgeClass = `phase-badge ${status}`;
+        if (badge && badge.className !== nextBadgeClass) badge.className = nextBadgeClass;
+        setText("phase-badge", phase.label || status);
 
         let detail = "";
         if (status === "advancing") {
@@ -646,7 +684,7 @@
         if (!db.available) alerts.push(`Не удалось прочитать world.db: ${esc(db.error || "нет данных")}. Метрики берутся из state.json.`);
         const warning = $("db-warning");
         if (alerts.length) {
-            warning.innerHTML = alerts.join(" ");
+            setHTML("db-warning", alerts.join(" "));
             warning.classList.add("show");
         } else {
             warning.classList.remove("show");
@@ -941,9 +979,9 @@
 
         const gen = Date.parse(data.generated_at || "");
         setText("last-updated", Number.isNaN(gen) ? "—" : `обновлено ${new Date(gen).toLocaleTimeString("ru-RU", {hour12: false})}`);
-        const dot = $("conn-dot"), text = $("conn-text");
-        dot.className = "dot ok";
-        text.textContent = "LIVE";
+        const dot = $("conn-dot");
+        if (dot && dot.className !== "dot ok") dot.className = "dot ok";
+        setText("conn-text", "LIVE");
         if (p && p.fraction !== null && p.fraction !== undefined) {
             document.title = `${fmtNum(p.percent, 2)}% · AI World — прогресс прогона`;
         }
@@ -958,9 +996,9 @@
             const data = await response.json();
             render(data);
         } catch (error) {
-            const dot = $("conn-dot"), text = $("conn-text");
-            dot.className = "dot err";
-            text.textContent = "нет связи с сервером";
+            const dot = $("conn-dot");
+            if (dot && dot.className !== "dot err") dot.className = "dot err";
+            setText("conn-text", "нет связи с сервером");
             // Keep the last rendered data visible, just mark the connection.
         } finally {
             inFlight = false;
@@ -970,14 +1008,15 @@
 
     $("toggle-live").addEventListener("click", () => {
         live = !live;
-        $("toggle-live").textContent = live ? "Пауза" : "Продолжить";
+        setText("toggle-live", live ? "Пауза" : "Продолжить");
         if (live) {
             clearTimeout(timer);
             refresh();
         } else {
             clearTimeout(timer);
-            $("conn-dot").className = "dot";
-            $("conn-text").textContent = "пауза";
+            const dot = $("conn-dot");
+            if (dot) dot.className = "dot";
+            setText("conn-text", "пауза");
         }
     });
     document.addEventListener("visibilitychange", () => {
