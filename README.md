@@ -1342,7 +1342,47 @@ python scripts/run_progress_dashboard.py \
   controllers acknowledges only critical events and leaves routine ones for
   a later full wake; development/urgency prompt guarantees.
 
-## Stage 44+ — remaining future directions
+## Stage 44: strategic awareness, executable food preservation, programs 2.0 and a code-builder subagent
+
+- **Strategic overview in the prompt**: `AgentService._strategic_overview()`
+  reports live arithmetic without prescribing actions: local deposits with
+  remaining stock and regeneration per day, controlled food/water stock,
+  observed recent food intake from ledger consumption rows, local renewable
+  food energy vs intake, a reserve horizon, and the four nearest travel
+  options (distance, walking days, kcal-based food needed without resupply,
+  survey status and the largest individual food stock). Surveyed regions show
+  their recorded deposits; unvisited regions are labelled `not yet surveyed`.
+- **Persistent group strategy**: optional `[[GROUP_STRATEGY: ...]]` marker
+  stores a long-term plan in agent memory (replacing older strategy entries)
+  and shows it back in every later turn as `YOUR SAVED GROUP STRATEGY`; it is
+  stripped from public chat. Observation summaries in the culture block now
+  include surveyed food/water deposit balances and regeneration.
+- **Executable food preservation**: new `gather_fish` extraction and
+  `smoke_dry_fish` process (`app/core/processes_food.py`) turn fish + plant
+  fibre into preserved `food` (mass-balanced with a moisture byproduct), so
+  the agents' long-discussed drying racks are finally possible through
+  `[[PRODUCE: ... output=food; unit=kg ...]]`. Seven new production parameters
+  (`PARAMETERS` 514, processes 58).
+- **Programs 2.0**: `world_api` now exposes `move`, `order`, `produce` and
+  `plan` alongside `transfer`; `ProgramService._apply_world_actions` validates
+  them through TravelService, MarketService, ProductionService and human plan
+  updates (contract programs may only act through contract parties). Program
+  output reports each action kind, and the controller prompt documents the
+  expanded API.
+- **Code-builder subagent**: `ProgramBuilderService` is a separate LLM role
+  that turns a controller's `[[BUILD_PROGRAM: name | purpose | spec]]` marker
+  into complete sandboxed Python using only public world_api docs (never the
+  repository, database, shell, network or secrets). Generated code is
+  syntax/guard checked, published with `built_by=builder_subagent`, smoke
+  tested read-only (actions ignored) and left for the controller to run with
+  `[[RUN_PROGRAM: id]]`.
+- Stage 44 tests (`tests/test_stage44.py`, 4 tests): strategic overview and
+  persistent strategy prompt; `smoke_dry_fish` registry/mass balance/planner;
+  program world_api move/order/produce/plan; builder subagent direct guard and
+  full controller `[[BUILD_PROGRAM]]` flow. Existing Stage 4/18/23/26/31/35
+  contract tests remain green.
+
+## Stage 45+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently
 settled at dispatch), pack-animal veterinary care/feed between trips,

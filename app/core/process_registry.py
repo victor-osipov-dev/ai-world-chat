@@ -281,6 +281,13 @@ PROCESSES: tuple[ProcessDefinition, ...] = (
         "Alluvial cobble from the Omo River bed; natural tool, not manufactured.",
         confidence="medium",
     ),
+    _extract_process(
+        "gather_fish", "fish", "kg",
+        "production.collect_fish_kg_per_hour", 1.0,
+        "Catch/hand-collect fresh fish from a real river or lake deposit.",
+        "Omo River fish stock; rate is a low-confidence simulation-scale estimate.",
+        confidence="low",
+    ),
     ProcessDefinition(
         id="knap_obsidian_blade",
         name="Knap an obsidian blade",
@@ -764,9 +771,13 @@ def _build_default_registry() -> ProcessRegistry:
         from app.core.processes_logistics import LOGISTICS_PROCESSES
     except Exception:  # pragma: no cover - only during partial imports
         LOGISTICS_PROCESSES = ()
+    try:
+        from app.core.processes_food import FOOD_PROCESSES
+    except Exception:  # pragma: no cover - only during partial imports
+        FOOD_PROCESSES = ()
     DEFAULT_REGISTRY = ProcessRegistry(
         tuple(PROCESSES) + tuple(SHOVEL_PROCESSES) + tuple(HEAVY_PROCESSES)
-        + tuple(LOGISTICS_PROCESSES)
+        + tuple(LOGISTICS_PROCESSES) + tuple(FOOD_PROCESSES)
     )
     return DEFAULT_REGISTRY
 

@@ -16,7 +16,7 @@ def test_explicit_gas_species_and_process_mass_balances():
     registry = default_registry()
     validation = registry.validate_all()
     assert validation["valid"] is True, validation
-    assert len(registry.all()) == 56
+    assert len(registry.all()) == 58
 
     bof = registry.get("refine_bof")
     assert bof is not None and bof.mass_balance_ok()
@@ -141,7 +141,7 @@ def test_thermodynamics_api_and_parameter_registration():
         from app.main import app
         assert "/api/world/thermodynamics" in app.openapi()["paths"]
     run(scenario())
-    assert len(PARAMETERS) == 507
+    assert len(PARAMETERS) == 514
     thermo = by_group().get("thermo") or []
     keys = {row["key"] for row in thermo}
     assert {

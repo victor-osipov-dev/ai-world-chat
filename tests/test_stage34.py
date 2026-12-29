@@ -69,7 +69,7 @@ async def _genesis_count(s):
 
 
 def test_stage34_parameters_terrain_and_natural_tool_recipes(tmp_path):
-    assert len(PARAMETERS) == 507
+    assert len(PARAMETERS) == 514
     groups = by_group()
     assert len(groups["equipment"]) == 4
     assert len(groups["logistics"]) == 25  # 3 base + 8 terrain + 9 pack/wage/fee + 5 insurance/spoilage

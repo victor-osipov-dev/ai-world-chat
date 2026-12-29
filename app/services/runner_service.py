@@ -44,10 +44,16 @@ _FORBIDDEN = (
 _WORLD_API_MODULE = '''"""Read-only world API + validated action intents for programs.
 
 Provided by the simulation. `data()` returns the current world snapshot.
-`transfer(...)` queues a ledger transfer request from one of your humans;
-it is validated and executed by the simulation after the program finishes.
+Action helpers queue requests that are validated and executed by the
+simulation after the program finishes successfully:
+- `transfer(from_human, to_human, resource, amount, reason="")`
+- `move(human, region, reason="")`
+- `order(human, resource, side, quantity, price)`
+- `produce(output_resource, quantity, unit, requirements=None, verification=None, title="")`
+- `plan(human, summary)`
 When a program runs as a contract, `contract()` returns its agreement id,
-title, params and signed parties; transfers may only come from those parties.
+title, params and signed parties; moves/orders/transfers may only involve
+those parties.
 """
 import json
 import os
@@ -120,6 +126,51 @@ def transfer(from_human, to_human, resource, amount, reason=""):
         "resource": str(resource).strip().lower(),
         "amount": float(amount),
         "reason": str(reason or "")[:200],
+    })
+
+
+def move(human, region, reason=""):
+    """Queue a real journey for one controlled human to a known region."""
+    _queue({
+        "type": "move",
+        "human": human,
+        "region": str(region or "").strip(),
+        "reason": str(reason or "")[:200],
+    })
+
+
+def order(human, resource, side, quantity, price):
+    """Queue a ledger-backed market limit order for a controlled human."""
+    _queue({
+        "type": "order",
+        "human": human,
+        "resource": str(resource).strip().lower(),
+        "side": str(side).strip().lower(),
+        "quantity": float(quantity),
+        "price": float(price),
+    })
+
+
+def produce(output_resource, quantity, unit, requirements=None,
+            verification=None, title=""):
+    """Queue a validated production goal request through the planner."""
+    _queue({
+        "type": "produce",
+        "output_resource": str(output_resource or "").strip().lower(),
+        "quantity": float(quantity),
+        "unit": str(unit or "piece").strip(),
+        "requirements": requirements or {},
+        "verification": verification or ["quantity matches request"],
+        "title": str(title or "")[:200],
+    })
+
+
+def plan(human, summary):
+    """Queue a strategic plan note for one controlled human."""
+    _queue({
+        "type": "plan",
+        "human": human,
+        "summary": str(summary or "")[:300],
     })
 '''
 

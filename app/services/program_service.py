@@ -481,16 +481,19 @@ class ProgramService:
                                    extra_meta: dict | None = None) -> list[dict]:
         """Validate and execute action intents queued by a program run.
 
-        By default programs can only move resources that belong to humans
-        controlled by the agent running them. When `allowed_sender_ids` is
-        given (e.g. a contract program executed on behalf of its two
-        signatory humans), only those humans may be senders. Everything goes
-        through the double-entry ledger.
+        Programs can queue transfers, journeys, market orders, human plan
+        notes and production goals. Everything is validated by the same
+        simulation services used by direct agent actions; ledger effects still
+        go through double-entry accounts. In contract mode (`allowed_sender_ids`)
+        a program may only act through the contract parties.
         """
         if not actions:
             return []
         from app.models.models import Human, SimulationState, EventLog
         from app.services.ledger_service import LedgerService, LedgerError, EPS
+        from app.services.travel_service import TravelService
+        from app.services.market_service import MarketService
+        from app.services.production_service import ProductionService
         if not agent_id:
             return [
                 {"ok": False, "type": a.get("type"), "error": "Program run has no agent identity; actions ignored"}
@@ -503,16 +506,26 @@ class ProgramService:
         def find_human(ref) -> Human | None:
             if isinstance(ref, int):
                 return humans_by_id.get(ref)
-            s = str(ref or "").strip().lower()
-            if not s:
+            text = str(ref or "").strip().lower()
+            if not text:
                 return None
-            if s.isdigit() and int(s) in humans_by_id:
-                return humans_by_id[int(s)]
-            exact = [h for h in humans if h.name.lower() == s]
+            if text.isdigit() and int(text) in humans_by_id:
+                return humans_by_id[int(text)]
+            exact = [h for h in humans if h.name.lower() == text]
             if len(exact) == 1:
                 return exact[0]
-            pref = [h for h in humans if h.name.lower().startswith(s)]
+            pref = [h for h in humans if h.name.lower().startswith(text)]
             return pref[0] if len(pref) == 1 else None
+
+        def controlled_error(human: Human | None, role: str = "human") -> str | None:
+            if human is None or not human.alive:
+                return f"{role.capitalize()} human not found or not alive"
+            if allowed_sender_ids is not None:
+                if human.id not in allowed_sender_ids:
+                    return f"{role.capitalize()} {human.name} is not a party to this contract"
+            elif human.controller_agent_id != agent_id:
+                return f"Agent {agent_id} does not control {role} {human.name}"
+            return None
 
         state = (await self.session.execute(select(SimulationState).limit(1))).scalar_one_or_none()
         sim = state.world_minute if state else 360
@@ -522,6 +535,113 @@ class ProgramService:
                 results.append({"ok": False, "error": "Malformed action"})
                 continue
             typ = str(action.get("type") or "").strip().lower()
+
+            if typ == "move":
+                human = find_human(action.get("human") or action.get("human_name"))
+                err = controlled_error(human)
+                if err:
+                    results.append({"action": typ, "ok": False, "error": err})
+                    continue
+                region_ref = str(action.get("region") or action.get("to_region") or action.get("to") or "").strip()
+                travel = TravelService(self.session)
+                region = await travel.find_region(region_ref)
+                if region is None:
+                    results.append({"action": typ, "ok": False, "error": f"Region '{region_ref}' not found"})
+                    continue
+                try:
+                    journal = await travel.start_journey(
+                        human, region, reason=str(action.get("reason") or f"program {program.name}")[:200]
+                    )
+                    results.append({
+                        "action": typ, "ok": True, "human": human.name,
+                        "to_region": region.code, "distance_km": journal.get("distance_km"),
+                        "arrive_minute": journal.get("arrive_minute"),
+                    })
+                except Exception as e:
+                    results.append({"action": typ, "ok": False, "error": str(e)})
+                continue
+
+            if typ == "order":
+                human = find_human(action.get("human") or action.get("human_name"))
+                err = controlled_error(human)
+                if err:
+                    results.append({"action": typ, "ok": False, "error": err})
+                    continue
+                resource = str(action.get("resource") or "").strip().lower()
+                side = str(action.get("side") or "").strip().lower()
+                try:
+                    qty = float(action.get("quantity"))
+                    price = float(action.get("price") if action.get("price") is not None else action.get("limit_price"))
+                except (TypeError, ValueError):
+                    qty = price = 0.0
+                if not resource or side not in ("buy", "sell") or qty <= 0 or price <= 0:
+                    results.append({"action": typ, "ok": False, "error": "Order needs resource, side buy/sell, positive quantity and price"})
+                    continue
+                try:
+                    order = await MarketService(self.session).place_order(
+                        agent_id, human.id, resource, side, qty, price,
+                        sim_minute=sim, commit=False,
+                    )
+                    results.append({
+                        "action": typ, "ok": True, "human": human.name,
+                        "order_id": order.get("id") if isinstance(order, dict) else None,
+                        "resource": resource, "side": side,
+                        "quantity": qty, "price": price,
+                    })
+                except Exception as e:
+                    results.append({"action": typ, "ok": False, "error": str(e)})
+                continue
+
+            if typ == "produce":
+                from app.core.task_spec import TaskSpecError
+                output_resource = str(action.get("output_resource") or "").strip().lower()
+                try:
+                    quantity = float(action.get("quantity"))
+                except (TypeError, ValueError):
+                    quantity = 0.0
+                unit = str(action.get("unit") or "piece").strip()
+                requirements = action.get("requirements")
+                if not isinstance(requirements, dict):
+                    requirements = {}
+                verification = action.get("verification") or ["quantity matches request"]
+                title = str(action.get("title") or f"Program {program.name} production")[:200]
+                if not output_resource or quantity <= 0:
+                    results.append({"action": typ, "ok": False, "error": "Produce needs output_resource and positive quantity"})
+                    continue
+                try:
+                    goal = await ProductionService(self.session).plan_goal(
+                        agent_id, output_resource, quantity, unit,
+                        requirements, verification, title=title, commit=False,
+                    )
+                    report = goal.get("report") or {}
+                    results.append({
+                        "action": typ, "ok": True, "goal_id": goal.get("id"),
+                        "title": goal.get("title"), "status": goal.get("status"),
+                        "feasible": report.get("feasible"),
+                        "ready_to_execute": report.get("ready_to_execute"),
+                        "blockers": report.get("blockers") or [],
+                    })
+                except Exception as e:
+                    results.append({"action": typ, "ok": False, "error": f"{type(e).__name__}: {e}"})
+                continue
+
+            if typ == "plan":
+                human = find_human(action.get("human") or action.get("human_name"))
+                err = controlled_error(human)
+                if err:
+                    results.append({"action": typ, "ok": False, "error": err})
+                    continue
+                summary = str(action.get("summary") or "").strip()[:300]
+                if not summary:
+                    results.append({"action": typ, "ok": False, "error": "Plan summary is required"})
+                    continue
+                plan = dict(human.strategic_plan or {})
+                plan["summary"] = summary
+                plan["updated_by_agent_id"] = agent_id
+                human.strategic_plan = plan
+                results.append({"action": typ, "ok": True, "human": human.name, "summary": summary})
+                continue
+
             if typ != "transfer":
                 results.append({"action": typ, "ok": False, "error": f"Unknown action type '{typ}'"})
                 continue
@@ -574,8 +694,8 @@ class ProgramService:
                     sender_acc.id, recipient_acc.id, amount, kind="program_transfer",
                     description=(
                         f"Program '{program.name}' (id {program.id}): "
-                        f"{sender.name} → {recipient.name} {amount:g} {resource}"
-                        + (f" — {reason}" if reason else "")
+                        f"{sender.name} -> {recipient.name} {amount:g} {resource}"
+                        + (f" -- {reason}" if reason else "")
                     ),
                     program_id=program.id, initiator_agent_id=agent_id, sim_minute=sim,
                     meta={"program_action_index": idx, "reason": reason, **(extra_meta or {})},
@@ -633,10 +753,29 @@ class ProgramService:
             lines = [f"[world api] {len(executed)} action intent(s):"]
             for r in executed:
                 if r.get("ok"):
-                    lines.append(
-                        f"  OK transfer {r.get('amount'):g} {r.get('resource')}: "
-                        f"{r.get('from')} -> {r.get('to')}"
-                    )
+                    action_type = r.get("action") or "transfer"
+                    if action_type == "transfer":
+                        lines.append(
+                            f"  OK transfer {float(r.get('amount') or 0):g} {r.get('resource')}: "
+                            f"{r.get('from')} -> {r.get('to')}"
+                        )
+                    elif action_type == "move":
+                        lines.append(
+                            f"  OK move {r.get('human')} -> {r.get('to_region')} "
+                            f"({r.get('distance_km')} km, arrive minute {r.get('arrive_minute')})"
+                        )
+                    elif action_type == "order":
+                        lines.append(
+                            f"  OK order {r.get('side')} {r.get('quantity')} {r.get('resource')} "
+                            f"@ {r.get('price')} for {r.get('human')} (order #{r.get('order_id')})"
+                        )
+                    elif action_type == "produce":
+                        lines.append(
+                            f"  OK produce goal #{r.get('goal_id')} [{r.get('status')}] "
+                            f"feasible={r.get('feasible')} ready={r.get('ready_to_execute')}"
+                        )
+                    else:
+                        lines.append(f"  OK {action_type} {r.get('human', '')}".rstrip())
                 else:
                     lines.append(f"  REJECTED {r.get('action', '')}: {r.get('error')}")
             if not executed:

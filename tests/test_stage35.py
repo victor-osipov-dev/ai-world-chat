@@ -77,7 +77,7 @@ async def _genesis_count(s):
 
 
 def test_stage35_parameters_process_migration_and_api(tmp_path):
-    assert len(PARAMETERS) == 507
+    assert len(PARAMETERS) == 514
     groups = by_group()
     assert len(groups["logistics"]) == 25
     assert len(groups["equipment"]) == 4
@@ -100,7 +100,7 @@ def test_stage35_parameters_process_migration_and_api(tmp_path):
         assert key in PARAMETERS, key
         assert PARAMETERS[key].source and PARAMETERS[key].description
     registry = default_registry()
-    assert len(registry.all()) == 56
+    assert len(registry.all()) == 58
     assert registry.validate_all()["valid"] is True
     tame = registry.get("tame_pack_animal")
     assert tame is not None and tame.verified and tame.mass_balance_ok()

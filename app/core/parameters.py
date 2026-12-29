@@ -497,6 +497,55 @@ PARAMETERS: dict[str, Parameter] = {
         "Duration of plant-fibre collection.",
         "production",
     ),
+    "production.collect_fish_kg_per_hour": _p(
+        "production.collect_fish_kg_per_hour", 0.7, "kg/h",
+        "Hand fishing/collecting return ~0.7 kg/h, comparable to Hadza "
+        "foraging returns (Hawkes et al.); simulation-scale estimate, low confidence.",
+        "Duration of fish extraction from a local fish deposit.",
+        "production",
+    ),
+    "production.smoke_fish_fish_kg": _p(
+        "production.smoke_fish_fish_kg", 1.0, "kg",
+        "Fresh fish input for one small traditional smoke-drying batch; "
+        "low-confidence ethnographic scale.",
+        "Fresh fish input per batch of preserved food.",
+        "production",
+    ),
+    "production.smoke_fish_plant_fiber_kg": _p(
+        "production.smoke_fish_plant_fiber_kg", 0.05, "kg",
+        "Dry plant fibre/kindling used to tend a small smoking fire; "
+        "low-confidence estimate.",
+        "Plant fibre fuel per batch.",
+        "production",
+    ),
+    "production.smoke_fish_food_kg": _p(
+        "production.smoke_fish_food_kg", 0.72, "kg",
+        "Preserved fish yield ~72% of fresh mass after smoking/drying; "
+        "FAO traditional fish processing ranges (~60-80%); low confidence.",
+        "Generic preserved food output per batch.",
+        "production",
+    ),
+    "production.smoke_fish_water_kg": _p(
+        "production.smoke_fish_water_kg", 0.33, "kg",
+        "Moisture driven off during smoking/drying, accounted as condensed "
+        "water byproduct to keep mass balance explicit; low confidence.",
+        "Water/moisture byproduct per batch.",
+        "production",
+    ),
+    "production.smoke_fish_elapsed_hours": _p(
+        "production.smoke_fish_elapsed_hours", 6.0, "h",
+        "Tending a small smoke-drying rack for roughly half a day; "
+        "ethnographic-scale estimate, low confidence.",
+        "Elapsed time per smoking batch.",
+        "production",
+    ),
+    "production.smoke_fish_labor_hours": _p(
+        "production.smoke_fish_labor_hours", 2.0, "h",
+        "Active labor for preparing fish, starting/tending the fire and "
+        "checking dryness; low-confidence estimate.",
+        "Active labor per smoking batch.",
+        "production",
+    ),
     "production.collect_cobble_kg_per_hour": _p(
         "production.collect_cobble_kg_per_hour", 10.0, "kg/h",
         "Gathering a river cobble (1.5 kg) from the river bed takes ~9 minutes "

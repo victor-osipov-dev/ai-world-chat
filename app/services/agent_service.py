@@ -67,6 +67,14 @@ PLAN_RE = re.compile(
     r'\[\[?\s*(?:PLAN|STRATEGY)\s*\]*\s*[:—–-]\s*([^|\]\n]+)\s*\|\s*([^\]\n]+)\s*\]*',
     re.I
 )
+GROUP_STRATEGY_RE = re.compile(
+    r'\[\[?\s*GROUP[_\s]*STRATEGY\s*\]*\s*[:—–-]\s*([^\n\]]+)',
+    re.I
+)
+BUILD_PROGRAM_RE = re.compile(
+    r'\[\[?\s*BUILD[_\s]*PROGRAM\s*\]*\s*[:—–-]\s*([^|\n]+)\|([^|\n]+)\|([^\n\]]+)',
+    re.I
+)
 TIME_PLAN_RE = re.compile(
     r'\[\[?\s*TIME[_\s]*PLAN\s*\]*\s*[:—–-]\s*([^|\]\n]+)\s*\|\s*([^\]\n]+)\s*\]*',
     re.I
@@ -276,6 +284,7 @@ class AgentService:
             correction_block = "\n" + "\n".join(lines) + "\n"
         
         memory_block = self._format_memory(agent.memory)
+        strategy_block = self._strategy_block(agent)
         recent_block = await self._recent_rejected_block(agent.id)
         world_block = await self._world_status_block()
         goals_block = await self._goals_block()
@@ -289,6 +298,8 @@ class AgentService:
 You are {agent.name}.
 Your area of expertise: {agent.topic}.
 Your knowledge: {agent.knowledge}
+
+{strategy_block}
 
 AUTHORITATIVE STATE:
 The simulation state and event blocks below are read from the real world database and ledger. Actual current values are listed there; numbers, plans or assumptions written in chat or hardcoded inside a program do not change world state. Only validated simulation actions that reach the ledger/rules change it. Never claim a production, transfer, agreement, repair or other outcome happened unless the state or action result shows it. If nothing urgent is wrong, saying little is valid — but also consider whether a concrete improvement or experiment is worth starting; do not default to inaction merely because survival is currently stable.
@@ -327,6 +338,9 @@ all of the complete, runnable python code here, no fences
 [END]
 
 Everything inside [[CREATE_PROGRAM]] ... [END] is an ACTION: it is parsed and published as a real program record. It is NEVER posted to the chat as code. Only the text outside the block is your chat message. Never show code in ```code fences in your message text itself.
+- If you prefer to delegate coding, use the separate code-builder subagent: describe WHAT the program must do and it will write, syntax-check and publish the program for you. You remain the planner who decides whether to run it:
+
+[[BUILD_PROGRAM: short name | one-line purpose | precise behavior/spec using world_api functions and humans you control]]
 - RUN a published program (yours or another agent's) to see its real output and errors before trusting or improving it. Use this marker (an ACTION, never posted to chat). The number is the program id shown in the SHARED WORKSPACE list:
 
 [[RUN_PROGRAM: <program_id>]]
@@ -354,6 +368,10 @@ This updates the published program in place and bumps its version. Use it ONLY f
 - Optionally record a private focus note for yourself with this marker (it is a note only; it does not change world state or earn credit, and is not required):
 
 [[FOCUS: <survival|realism> | short strategic focus]]
+
+- Optionally save or revise your group's long-term development strategy. It is shown back to you every turn and persists across crises; keep it concrete and revise it when facts change. This marker is removed from public chat:
+
+[[GROUP_STRATEGY: your group-level plan for food, storage, tools, settlement, institutions and knowledge over the coming seasons]]
 
 - Send one of YOUR humans on a journey to another real region (travel time is computed from real great-circle distance at 30 km/day; while travelling they burn extra energy and foraging/hunting yields are halved). Use this marker (an ACTION, never posted to chat):
 
@@ -424,7 +442,7 @@ CONVERSATION RULES:
 
 CODE RULES:
 - Publish code only when it is genuinely useful for a real need you understand. If code is needed in chat, use the [[CREATE_PROGRAM]] action rather than raw ``` fences.
-- Programs run in a sandbox with a read-only `world_api` snapshot of the current world. They cannot directly mutate the ledger; they may queue validated actions (for example `world_api.transfer(...)`) that the simulation executes only from the humans you control and only after a successful run. Hardcoded numbers in code are assumptions, not world state.
+- Programs run in a sandbox with a read-only `world_api` snapshot of the current world. They cannot directly mutate the ledger; they may queue validated actions (`world_api.transfer(...)`, `world_api.move(...)`, `world_api.order(...)`, `world_api.produce(...)`, `world_api.plan(...)`) that the simulation executes only for humans you control and only after a successful run. Hardcoded numbers in code are assumptions, not world state.
 - Your code must be syntactically valid, complete Python. No undefined variables, no placeholder functions, no unfinished code.
 - VERIFY before you claim a program works: run it with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors or times out, fix it with [[EDIT_PROGRAM: <id>]] or explain honestly what happened.
 
@@ -475,6 +493,282 @@ IMPORTANT RULES:
                 continue
             fake |= self._detect_fake_names(msg.content or "", real_names)
         return sorted(fake)
+
+    def _strategy_block(self, agent: Agent) -> str:
+        for entry in reversed(list(agent.memory or [])):
+            if isinstance(entry, dict) and entry.get("type") == "strategy":
+                text = self._sanitize_memory_text(entry.get("content") or "")
+                if text:
+                    return (
+                        "YOUR SAVED GROUP STRATEGY (long-term, optional to revise "
+                        "with [[GROUP_STRATEGY: ...]]):\n" + text[:700]
+                    )
+        return (
+            "YOUR SAVED GROUP STRATEGY: none yet. You may save a concrete "
+            "long-term strategy with [[GROUP_STRATEGY: ...]]; it will stay "
+            "visible in future turns."
+        )
+
+    async def _strategic_overview(self, agent: Agent, humans: list,
+                                  regions: list, world_minute: int) -> str:
+        """Factual resource/forecast/travel arithmetic from the live world.
+
+        This block computes observable quantities (deposit balances, renewal,
+        recent intake, reserve horizon, travel distance/time/food cost, and
+        previously surveyed regions). It does not prescribe any action.
+        """
+        try:
+            from sqlalchemy import func
+            from app.models.models import (
+                Account, InformationRecord, LedgerEntry, LedgerTransaction,
+                ResourceDeposit,
+            )
+            from app.core.parameters import get as param, met_kcal_per_hour
+            from app.services.routine_service import (
+                FOOD_KCAL_PER_KG, FOOD_RESOURCES,
+            )
+            from app.services.travel_service import estimate_travel
+
+            alive = [h for h in humans if h.alive]
+            lines = ["--- STRATEGIC OVERVIEW (live arithmetic; decide for yourself) ---"]
+            if not alive:
+                lines.append("No living controlled humans.")
+                return "\n".join(lines)
+            region_by_id = {int(r.id): r for r in regions}
+            local_region_ids = sorted({
+                int(h.region_id) for h in alive if h.region_id is not None
+            })
+            if not local_region_ids:
+                lines.append("Controlled humans have no recorded region.")
+                return "\n".join(lines)
+
+            dep_rows = list((await self.session.execute(
+                select(ResourceDeposit)
+                .where(ResourceDeposit.region_id.in_(local_region_ids))
+                .order_by(ResourceDeposit.region_id, ResourceDeposit.resource_type)
+            )).scalars().all())
+            dep_ids = [int(d.id) for d in dep_rows]
+            dep_accs = list((await self.session.execute(
+                select(Account).where(
+                    Account.owner_type == "deposit",
+                    Account.owner_id.in_(dep_ids) if dep_ids else False,
+                )
+            )).scalars().all()) if dep_ids else []
+            dep_balances = {
+                (int(a.owner_id), a.resource_type): float(a.balance or 0.0)
+                for a in dep_accs
+            }
+            for rid in local_region_ids:
+                region = region_by_id.get(rid)
+                if region is None:
+                    continue
+                region_deps = [d for d in dep_rows if int(d.region_id) == rid]
+                parts = []
+                # Food/water first, then other materials; compact one-liner.
+                ordered = sorted(
+                    region_deps,
+                    key=lambda d: (
+                        0 if d.resource_type in FOOD_KCAL_PER_KG or d.resource_type == "water"
+                        else 1,
+                        d.resource_type,
+                    ),
+                )
+                for dep in ordered[:12]:
+                    bal = dep_balances.get((int(dep.id), dep.resource_type), 0.0)
+                    regen = float(dep.regen_per_day or 0.0)
+                    parts.append(
+                        f"{dep.resource_type} {bal:.2f}{dep.unit} "
+                        f"(regen {regen:g}/day)"
+                    )
+                lines.append(
+                    f"Local region {region.code} ({region.name}): "
+                    + ("; ".join(parts) if parts else "no deposits")
+                )
+
+            alive_ids = [int(h.id) for h in alive]
+            human_accs = list((await self.session.execute(
+                select(Account).where(
+                    Account.owner_type == "human",
+                    Account.owner_id.in_(alive_ids),
+                )
+            )).scalars().all())
+            food_balances = {
+                (int(a.owner_id), a.resource_type): float(a.balance or 0.0)
+                for a in human_accs
+            }
+            food_stock_kg = 0.0
+            food_stock_kcal = 0.0
+            for (hid, res), bal in food_balances.items():
+                if res in FOOD_RESOURCES:
+                    food_stock_kg += bal
+                    food_stock_kcal += bal * FOOD_KCAL_PER_KG.get(res, 0.0)
+            water_stock = sum(
+                bal for (hid, res), bal in food_balances.items() if res == "water"
+            )
+
+            local_food_regen_kcal = sum(
+                float(d.regen_per_day or 0.0)
+                * FOOD_KCAL_PER_KG.get(d.resource_type, 0.0)
+                for d in dep_rows
+                if d.resource_type in FOOD_KCAL_PER_KG
+            )
+
+            window_days = min(
+                30.0, max(1.0, float(world_minute) / 1440.0)
+            )
+            cutoff = max(0, int(world_minute - window_days * 1440.0))
+            intake_rows = (await self.session.execute(
+                select(LedgerEntry.resource_type, func.sum(LedgerEntry.amount))
+                .join(LedgerTransaction,
+                      LedgerEntry.transaction_id == LedgerTransaction.id)
+                .join(Account, LedgerEntry.account_id == Account.id)
+                .where(
+                    LedgerTransaction.kind == "consumption",
+                    LedgerTransaction.sim_minute >= cutoff,
+                    Account.owner_type == "human",
+                    Account.owner_id.in_(alive_ids),
+                    LedgerEntry.resource_type.in_(FOOD_RESOURCES),
+                    LedgerEntry.amount < 0,
+                )
+                .group_by(LedgerEntry.resource_type)
+            )).all()
+            observed_kg = sum(-float(amount or 0.0) for _, amount in intake_rows)
+            observed_kcal = sum(
+                -float(amount or 0.0) * FOOD_KCAL_PER_KG.get(str(res), 0.0)
+                for res, amount in intake_rows
+            )
+            observed_kg_day = observed_kg / window_days if observed_kg > 0 else 0.0
+            observed_kcal_day = observed_kcal / window_days if observed_kcal > 0 else 0.0
+            min_daily_need = len(alive) * float(param("human.daily_energy_need_kcal"))
+            intake_for_forecast = observed_kcal_day if observed_kcal_day > 0 else min_daily_need
+            net_kcal_day = local_food_regen_kcal - intake_for_forecast
+            horizon_text = "stock trend unstable"
+            if net_kcal_day >= 0:
+                horizon_text = "stock stable/growing at current rates"
+            elif food_stock_kcal > 0:
+                horizon_text = (
+                    f"reserves cover ~{food_stock_kcal / (-net_kcal_day):.1f} days"
+                )
+            else:
+                horizon_text = "no edible reserves"
+            lines.append(
+                f"Controlled humans alive: {len(alive)}; food stock {food_stock_kg:.2f} kg "
+                f"(~{food_stock_kcal:.0f} kcal); water stock {water_stock:.1f} L."
+            )
+            lines.append(
+                f"Local deposit renewable food energy: {local_food_regen_kcal:.0f} kcal/day "
+                f"(from registration regen rates); recent controlled intake: "
+                f"{intake_for_forecast:.0f} kcal/day"
+                + (
+                    f" ({observed_kg_day:.2f} kg/person/day overall over {window_days:.1f} days)"
+                    if observed_kcal_day > 0 else " (minimum physiological need; no recent consumption rows)"
+                )
+                + f"; at unchanged rates: {horizon_text}."
+            )
+
+            origin_region = region_by_id.get(local_region_ids[0])
+            if origin_region is not None:
+                walk_h = float(param("travel.walking_hours_per_day"))
+                travel_kcal_day = (
+                    met_kcal_per_hour("travel") * walk_h
+                    + met_kcal_per_hour("rest") * (24.0 - walk_h)
+                )
+                base_kcal_kg = min(FOOD_KCAL_PER_KG.values())
+                max_food_kg = max(
+                    (
+                        sum(
+                            bal for (hid, res), bal in food_balances.items()
+                            if hid == int(h.id) and res in FOOD_RESOURCES
+                        )
+                        for h in alive
+                    ),
+                    default=0.0,
+                )
+                # Latest survey observations per region (in-world records).
+                obs_rows = list((await self.session.execute(
+                    select(InformationRecord)
+                    .where(
+                        InformationRecord.kind == "observation",
+                        InformationRecord.controller_agent_id == agent.id,
+                        InformationRecord.region_id.isnot(None),
+                    )
+                    .order_by(InformationRecord.created_minute, InformationRecord.id)
+                )).scalars().all())
+                surveys: dict[int, dict] = {}
+                for rec in obs_rows:
+                    if rec.region_id is not None:
+                        surveys[int(rec.region_id)] = rec.value or {}
+                candidates = []
+                for r in regions:
+                    if int(r.id) == origin_region.id:
+                        continue
+                    est = estimate_travel(
+                        float(origin_region.lat), float(origin_region.lon),
+                        float(r.lat), float(r.lon),
+                    )
+                    candidates.append((est["distance_km"], est, r))
+                candidates.sort(key=lambda item: item[0])
+                lines.append(
+                    "Travel options from "
+                    f"{origin_region.code} (one person, NO resupply: "
+                    f"~{travel_kcal_day:.0f} kcal/day walking at {param('travel.walking_hours_per_day'):g} h/day; "
+                    f"largest current individual food stock {max_food_kg:.1f} kg):"
+                )
+                for distance, est, region in candidates[:4]:
+                    needed_kg = est["days"] * travel_kcal_day / base_kcal_kg
+                    survey = surveys.get(int(region.id))
+                    if survey:
+                        surveyed_deps = survey.get("deposits") or []
+                        bits = []
+                        for dep in surveyed_deps:
+                            if dep.get("resource_type") in FOOD_KCAL_PER_KG or dep.get("resource_type") == "water":
+                                bits.append(
+                                    f"{dep.get('resource_type')} balance {dep.get('balance')} "
+                                    f"(regen {dep.get('regen_per_day')}/day)"
+                                )
+                        survey_text = (
+                            "surveyed: " + "; ".join(bits[:4])
+                            if bits else "surveyed (no food/water in record)"
+                        )
+                    else:
+                        survey_text = "not yet surveyed (send someone to learn what is there)"
+                    lines.append(
+                        f"- {region.code} ({region.name}): {distance:.0f} km, "
+                        f"~{est['days']:.1f} days; needs ~{needed_kg:.1f} kg food/person "
+                        f"without resupply; {survey_text}."
+                    )
+            return "\n".join(lines)
+        except Exception as exc:
+            logger.warning("strategic overview failed: %s", exc)
+            return "--- STRATEGIC OVERVIEW ---\nUnavailable right now."
+
+    async def _apply_group_strategy(self, agent: Agent, reqs: list[str],
+                                    new_memory: list) -> list[dict]:
+        if not reqs:
+            return []
+        text = str(reqs[-1] or "").strip()
+        if not text:
+            return []
+        now_iso = datetime.utcnow().isoformat()
+        memory = [
+            m for m in (agent.memory or [])
+            if not (isinstance(m, dict) and m.get("type") == "strategy")
+        ]
+        memory.append({
+            "type": "strategy",
+            "content": text[:700],
+            "created_at": now_iso,
+        })
+        agent.memory = memory[-settings.memory_limit:]
+        self._log_event("agent_group_strategy_updated", agent.id, {
+            "strategy": text[:400],
+        })
+        new_memory.append({
+            "type": "plan",
+            "content": f"I saved a new group strategy: {text[:200]}",
+            "created_at": now_iso,
+        })
+        return [{"type": "group_strategy", "ok": True, "strategy": text[:700]}]
 
     def _format_memory(self, memory: list | None) -> str:
         if not memory:
@@ -600,6 +894,9 @@ IMPORTANT RULES:
             travel = TravelService(self.session)
             active_journeys = {j.human_id: j for j in await travel.active_journeys([h.id for h in humans])}
             group_state_block = await self._group_state_block(humans, all_humans)
+            strategic_block = await self._strategic_overview(
+                agent, humans, regions, world_minute
+            )
             market_block = await self._market_block()
             production_block = await self._production_events_block(
                 agent, world_minute, critical_only=critical_only
@@ -609,6 +906,7 @@ IMPORTANT RULES:
                 f"Simulation time: {time_info['label']} (world_minute {world_minute}).",
                 "Origin of humanity: Omo Kibish, Lower Omo Valley, Ethiopia (5.35N, 35.80E).",
                 group_state_block,
+                strategic_block,
                 market_block,
                 production_block,
                 culture_block,
@@ -717,6 +1015,7 @@ IMPORTANT RULES:
                 controller_agent_id=agent_id, limit=5
             )
             if recent:
+                from app.services.routine_service import FOOD_RESOURCES
                 lines.append(
                     "Recent in-world records (observations are state readings; "
                     "rumors are testimony with confidence below 1):"
@@ -726,10 +1025,23 @@ IMPORTANT RULES:
                     conf = row["confidence"]
                     region = regions.get(row.get("region_id"))
                     where = f" at {region.name}" if region else ""
-                    lines.append(
+                    line = (
                         f"- [#{row['id']} {kind} c={conf}{where}] "
                         f"{row.get('title') or row['topic']}"
                     )
+                    value = row.get("value")
+                    if kind == "observation" and isinstance(value, dict):
+                        bits = []
+                        for dep in (value.get("deposits") or []):
+                            rtype = dep.get("resource_type")
+                            if rtype in FOOD_RESOURCES or rtype == "water":
+                                bits.append(
+                                    f"{rtype} {dep.get('balance')} "
+                                    f"(regen {dep.get('regen_per_day')}/day)"
+                                )
+                        if bits:
+                            line += "; survey: " + "; ".join(bits[:5])
+                    lines.append(line)
             libraries: list[dict] = []
             for rid in region_ids:
                 libraries.extend(
@@ -1458,6 +1770,13 @@ IMPORTANT RULES:
         trade_reqs = [m.group(1).strip() for m in TRADE_RE.finditer(response or "")]
         contract_reqs = [m.group(1).strip() for m in CONTRACT_RE.finditer(response or "")]
         focus_reqs = [m.group(1).strip() for m in FOCUS_RE.finditer(response or "")]
+        group_strategy_reqs = [
+            m.group(1).strip() for m in GROUP_STRATEGY_RE.finditer(response or "")
+        ]
+        build_program_reqs = [
+            (m.group(1).strip(), m.group(2).strip(), m.group(3).strip())
+            for m in BUILD_PROGRAM_RE.finditer(response or "")
+        ]
         news_reqs = [m.group(1).strip() for m in NEWS_RE.finditer(response or "")]
         order_reqs = [
             (m.group(1).strip(), m.group(2).strip())
@@ -1475,6 +1794,8 @@ IMPORTANT RULES:
             response = TRADE_RE.sub('', response)
             response = CONTRACT_RE.sub('', response)
             response = FOCUS_RE.sub('', response)
+            response = GROUP_STRATEGY_RE.sub('', response)
+            response = BUILD_PROGRAM_RE.sub('', response)
             response = NEWS_RE.sub('', response)
             response = ORDER_RE.sub('', response)
             response = PRODUCE_RE.sub('', response)
@@ -1806,6 +2127,14 @@ IMPORTANT RULES:
         action["contract_actions"] = contract_actions
         focus_actions = await self._apply_focus_actions(agent, focus_reqs, new_memory)
         action["focus_actions"] = focus_actions
+        strategy_actions = await self._apply_group_strategy(
+            agent, group_strategy_reqs, new_memory
+        )
+        action["group_strategy_actions"] = strategy_actions
+        builder_actions = await self._apply_program_builds(
+            agent, build_program_reqs, new_memory
+        )
+        action["program_builds"] = builder_actions
         news_actions = await self._apply_news_actions(agent, news_reqs, new_memory)
         action["news_actions"] = news_actions
         order_actions = await self._apply_market_orders(agent, order_reqs, new_memory)
@@ -1945,6 +2274,91 @@ IMPORTANT RULES:
             "summary": summary,
             "author": author
         }
+
+    async def _apply_program_builds(self, agent: Agent, reqs: list[tuple],
+                                    new_memory: list) -> list[dict]:
+        if not reqs:
+            return []
+        try:
+            from app.services.program_builder_service import ProgramBuilderService
+        except Exception as exc:
+            new_memory.append({
+                "type": "note",
+                "content": f"Code builder unavailable: {exc}",
+                "created_at": datetime.utcnow().isoformat(),
+            })
+            return [{"action": "build_program", "ok": False, "error": str(exc)}]
+        results: list[dict] = []
+        now_iso = datetime.utcnow().isoformat()
+        for name, purpose, spec in reqs:
+            built = await ProgramBuilderService(self.session).build(
+                agent, name, purpose, spec
+            )
+            if not built.get("ok"):
+                new_memory.append({
+                    "type": "note",
+                    "content": (
+                        f"Code builder could not create '{name}': "
+                        f"{built.get('error')}"
+                    ),
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "build_program", "ok": False,
+                    "name": name, "error": built.get("error"),
+                })
+                continue
+            code = built["code"]
+            problem = self._code_problem(code)
+            if problem:
+                new_memory.append({
+                    "type": "note",
+                    "content": f"Code builder produced invalid code for '{name}': {problem}",
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "build_program", "ok": False,
+                    "name": name, "error": problem,
+                })
+                continue
+            from sqlalchemy import select as _select
+            existing = (await self.session.execute(
+                _select(Program).where(Program.name == name[:100])
+            )).scalars().first()
+            if existing is not None:
+                new_memory.append({
+                    "type": "note",
+                    "content": (
+                        f"Code builder generated '{name}', but a program named "
+                        f"'{existing.name}' already exists (id {existing.id})."
+                    ),
+                    "created_at": now_iso,
+                })
+                results.append({
+                    "action": "build_program", "ok": True,
+                    "duplicate": True, "program_id": existing.id,
+                    "name": existing.name,
+                })
+                continue
+            program = await ProgramService(self.session).create_program(
+                agent.id, name[:100], purpose[:300], code,
+                extra_data={"built_by": "builder_subagent"},
+            )
+            await self._smoke_test_new_program(program, agent.id, new_memory)
+            new_memory.append({
+                "type": "plan",
+                "content": (
+                    f"The builder created program '{program.name}' "
+                    f"(id {program.id}); run it with [[RUN_PROGRAM: {program.id}]] "
+                    "to verify its real output/actions."
+                ),
+                "created_at": now_iso,
+            })
+            results.append({
+                "action": "build_program", "ok": True,
+                "program_id": program.id, "name": program.name,
+            })
+        return results
 
     async def _smoke_test_new_program(self, program: Program, author_id: int,
                                   new_memory: list) -> None:
