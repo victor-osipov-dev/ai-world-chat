@@ -1,17 +1,20 @@
-"""Two mandatory personal goals for every controller agent.
+"""Two diagnostic personal-goal scores for every controller agent.
 
-Every AI agent in the simulation has exactly two personal goals:
+These rows are observability metrics, not prompt mandates or a required reply
+protocol. Every AI agent has two diagnostic goals:
 
 1. `survival` (priority 1) - keep the humans under its control alive, healthy,
    fed, hydrated and safe. Progress is scored from the real world state.
-2. `realism` (priority 2) - make the simulation more accurate and believable
-   through published programs, verified program runs, signed cooperation
-   agreements and verified data (web research). Progress is scored from real
-   records in the database.
+2. `realism` (priority 2) - count only grounded, verifiable consequences in
+   the objective world: programs whose validated world_api transfers actually
+   moved ledger stock, cooperation agreements that really settled through the
+   ledger, and production goals that were verified. Static code, declarations,
+   focus notes and external web searches earn no credit.
 
-Agents can set a short strategic focus for each goal with the
-`[[FOCUS: survival|realism | strategy]]` marker. The service is idempotent:
-missing goals are created on first use or by the migration runner.
+Agents may optionally record a focus note with the
+`[[FOCUS: survival|realism | strategy]]` marker; it is a private note, not a
+scored outcome and not a required reply field. The service is idempotent:
+missing diagnostic rows are created on first use or by the migration runner.
 """
 from __future__ import annotations
 
@@ -23,8 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.parameters import get as _param
 from app.core.utils import utc_iso
 from app.models.models import (
-    Account, Agent, AgentPersonalGoal, Agreement, EventLog, Human, Program,
-    ProgramRun, SimulationState,
+    Account, Agent, AgentPersonalGoal, Agreement, Human, LedgerTransaction,
+    ProductionGoal, SimulationState,
 )
 from app.services.routine_service import FOOD_RESOURCES
 
@@ -41,8 +44,8 @@ GOAL_DEFINITIONS: tuple[dict, ...] = (
         "kind": "realism",
         "title": "Increase realism",
         "description": (
-            "Make the simulation more accurate and believable through cooperation, "
-            "institutions, working programs and verified data."
+            "Produce grounded, ledger-backed effects: programs that move real stock, "
+            "settled agreements, and verified production."
         ),
         "priority": 2,
     },
@@ -56,12 +59,20 @@ SURVIVAL_WEIGHT_KEYS = {
     "low_hunger_ratio": "personal_goal.survival_weight_low_hunger_ratio",
 }
 REALISM_WEIGHT_KEYS = {
-    "programs": "personal_goal.realism_weight_programs",
-    "verified_runs": "personal_goal.realism_weight_verified_runs",
-    "cooperation": "personal_goal.realism_weight_cooperation",
-    "data": "personal_goal.realism_weight_data",
-    "focus": "personal_goal.realism_weight_focus",
+    "program_effects": "personal_goal.realism_weight_program_effects",
+    "settled_cooperation": "personal_goal.realism_weight_settled_cooperation",
+    "verified_production": "personal_goal.realism_weight_verified_production",
 }
+# Ledger transaction kinds that can settle an agreement with a real transfer
+# of resources. Only transactions carrying meta["agreement_id"] are tied to an
+# agreement; a mere proposal/signature without any ledger row gets no credit.
+SETTLED_TRANSACTION_KINDS = (
+    "trade", "loan", "repayment", "escrow_lock", "escrow_release",
+    "collateral_seize", "collection", "program_transfer",
+    "production_escrow", "production_escrow_refund",
+    "production_payment", "production_delivery",
+)
+SETTLED_LOAN_STATUSES = {"active", "repaid", "overdue", "defaulted"}
 
 
 def _registry_weights(mapping: dict[str, str]) -> dict[str, float]:
@@ -82,9 +93,6 @@ FOOD_SECURE_THRESHOLD = round(
 )
 WATER_SECURE_THRESHOLD = float(_param("human.water_liters_per_day"))
 LOW_HUNGER_THRESHOLD = float(_param("health.moderate_hunger"))
-SIGNED_AGREEMENT_STATUSES = {
-    "active", "repaid", "completed", "overdue", "defaulted",
-}
 REALISM_HALF_SATURATION = float(_param("personal_goal.realism_half_saturation"))
 
 
@@ -120,8 +128,8 @@ def calibrate_goal_weights() -> dict:
     The weights are normative policy shares, not physical constants, so
     calibration means: (1) every weight lives in the sourced parameter
     registry with unit 'weight', (2) each vector sums to exactly 1.0, (3) a
-    baseline fully-satisfied survival state scores 1.0 while realism focus
-    alone scores exactly its registered share, and (4) evidence saturation
+    baseline fully-satisfied survival state scores 1.0 while unchanged
+    realism consequence components score 0.0, and (4) evidence saturation
     responses are monotonic. Returns a reproducible checklist used by tests
     and the /api/world/personal-goals/weights endpoint.
     """
@@ -140,14 +148,18 @@ def calibrate_goal_weights() -> dict:
     survival_full = round(
         sum(surv[k] * 1.0 for k in surv), 6
     )
+    realism_zero = round(
+        sum(real[k] * 0.0 for k in real), 6
+    )
+    grounded_components = {"program_effects", "settled_cooperation",
+                           "verified_production"}
     checks = {
         "survival_weights_sum_to_one": abs(surv_sum - 1.0) <= 1e-6,
         "realism_weights_sum_to_one": abs(real_sum - 1.0) <= 1e-6,
         "survival_full_state_scores_one": abs(survival_full - 1.0) <= 1e-6,
-        "realism_focus_only_equals_weight":
-            abs(real["focus"] - float(_param(
-                "personal_goal.realism_weight_focus"
-            ))) <= 1e-9,
+        "realism_zero_consequences_scores_zero": abs(realism_zero) <= 1e-9,
+        "realism_only_grounded_components":
+            set(real) == grounded_components,
         "saturation_monotonic": monotonic,
         "half_saturation_two_items":
             abs(saturate_evidence(half, half) - 0.5) <= 1e-9,
@@ -159,7 +171,7 @@ def calibrate_goal_weights() -> dict:
         "half_saturation_items": half,
         "saturation_curve": saturation_curve,
         "survival_full_state_score": survival_full,
-        "realism_focus_only_score": real["focus"],
+        "realism_zero_consequence_score": realism_zero,
         "checks": checks,
         "valid": all(checks.values()),
         "parameter_keys": {
@@ -169,8 +181,9 @@ def calibrate_goal_weights() -> dict:
         },
         "note": (
             "Weights are sourced normative policy shares registered in "
-            "app/core/parameters.py; calibration verifies normalization, "
-            "endpoints and monotonic evidence saturation."
+            "app/core/parameters.py; realism components count only "
+            "verifiable ledger/production consequences, never declarations, "
+            "static code or web searches."
         ),
     }
 
@@ -182,7 +195,7 @@ class PersonalGoalService:
     # ---------- lifecycle ----------
 
     async def ensure_goals(self, agent_id: int, commit: bool = False) -> list[AgentPersonalGoal]:
-        """Create any missing mandatory goals for an agent (idempotent)."""
+        """Create any missing diagnostic goal rows for an agent (idempotent)."""
         existing = list((await self.session.execute(
             select(AgentPersonalGoal)
             .where(AgentPersonalGoal.agent_id == agent_id)
@@ -336,7 +349,7 @@ class PersonalGoalService:
             "evaluated_at_minute": world_minute,
         }
 
-    async def _evaluate_realism(self, agent_id: int, realism_focus: str | None) -> dict:
+    async def _evaluate_realism(self, agent_id: int) -> dict:
         state = (await self.session.execute(
             select(SimulationState).limit(1)
         )).scalar_one_or_none()
@@ -347,54 +360,86 @@ class PersonalGoalService:
         )).scalars().all())
         my_human_ids = {h.id for h in humans}
 
-        programs_authored = int((await self.session.execute(
-            select(func.count(Program.id)).where(Program.author_id == agent_id)
-        )).scalar_one() or 0)
-        verified_runs = int((await self.session.execute(
-            select(func.count(ProgramRun.id)).where(
-                ProgramRun.agent_id == agent_id,
-                ProgramRun.status == "success",
+        # Only programs whose run actually moved ledger stock via validated
+        # world_api transfers count; authoring or running inert code does not.
+        program_effects = int((await self.session.execute(
+            select(func.count(func.distinct(LedgerTransaction.program_id))).where(
+                LedgerTransaction.initiator_agent_id == agent_id,
+                LedgerTransaction.kind == "program_transfer",
+                LedgerTransaction.program_id.isnot(None),
             )
         )).scalar_one() or 0)
-        web_searches = int((await self.session.execute(
-            select(func.count(EventLog.id)).where(
-                EventLog.agent_id == agent_id,
-                EventLog.event_type == "web_search",
+
+        # An agreement counts only after a real ledger transaction settled it.
+        settled_rows = list((await self.session.execute(
+            select(LedgerTransaction.meta).where(
+                LedgerTransaction.meta.isnot(None),
+                LedgerTransaction.kind.in_(SETTLED_TRANSACTION_KINDS),
             )
-        )).scalar_one() or 0)
-        agreements = list((await self.session.execute(select(Agreement))).scalars().all())
-        cooperative = 0
+        )).scalars().all())
+        settled_agreement_ids: set[int] = set()
+        for meta in settled_rows:
+            if isinstance(meta, dict) and meta.get("agreement_id") is not None:
+                try:
+                    settled_agreement_ids.add(int(meta["agreement_id"]))
+                except (TypeError, ValueError):
+                    continue
+        agreements: list[Agreement] = []
+        if settled_agreement_ids:
+            agreements = list((await self.session.execute(
+                select(Agreement).where(
+                    Agreement.id.in_(sorted(settled_agreement_ids))
+                )
+            )).scalars().all())
+        settled_cooperation = 0
         for agreement in agreements:
             terms = agreement.terms or {}
-            status = str(terms.get("status") or "")
-            if status not in SIGNED_AGREEMENT_STATUSES:
-                continue
             kind = terms.get("kind")
-            if kind == "loan":
-                involved = (
-                    terms.get("lender_human_id") in my_human_ids
-                    or terms.get("borrower_human_id") in my_human_ids
-                )
-            elif kind == "trade":
+            status = str(terms.get("status") or "")
+            if kind == "trade":
                 involved = (
                     terms.get("party_a_human_id") in my_human_ids
                     or terms.get("party_b_human_id") in my_human_ids
                 )
-            elif kind == "program":
-                involved = bool(my_human_ids & set(terms.get("party_human_ids") or [])) or (
-                    agent_id in (terms.get("signed_by_agents") or [])
+                settled = status == "completed"
+            elif kind == "loan":
+                involved = (
+                    terms.get("lender_human_id") in my_human_ids
+                    or terms.get("borrower_human_id") in my_human_ids
                 )
+                settled = status in SETTLED_LOAN_STATUSES
+            elif kind == "program":
+                involved = bool(
+                    my_human_ids & set(terms.get("party_human_ids") or [])
+                ) or agent_id in (terms.get("signed_by_agents") or [])
+                accepted = int(
+                    (terms.get("execution") or {}).get("accepted") or 0
+                )
+                settled = status == "completed" and accepted > 0
+            elif kind == "production_task":
+                involved = (
+                    terms.get("client_agent_id") == agent_id
+                    or terms.get("supplier_agent_id") == agent_id
+                    or terms.get("client_human_id") in my_human_ids
+                )
+                settled = status == "completed"
             else:
                 involved = False
-            if involved:
-                cooperative += 1
+                settled = False
+            if involved and settled and agreement.id in settled_agreement_ids:
+                settled_cooperation += 1
+
+        verified_production = int((await self.session.execute(
+            select(func.count(ProductionGoal.id)).where(
+                ProductionGoal.controller_agent_id == agent_id,
+                ProductionGoal.status == "verified",
+            )
+        )).scalar_one() or 0)
 
         components = {
-            "programs": saturate_evidence(programs_authored),
-            "verified_runs": saturate_evidence(verified_runs),
-            "cooperation": saturate_evidence(cooperative),
-            "data": saturate_evidence(web_searches),
-            "focus": 1.0 if realism_focus else 0.0,
+            "program_effects": saturate_evidence(program_effects),
+            "settled_cooperation": saturate_evidence(settled_cooperation),
+            "verified_production": saturate_evidence(verified_production),
         }
         weights = realism_weights()
         score = round(sum(weights[k] * components[k] for k in weights), 4)
@@ -405,11 +450,9 @@ class PersonalGoalService:
             "weights_source": "parameter_registry",
             "components": components,
             "counts": {
-                "programs_authored": programs_authored,
-                "verified_runs": verified_runs,
-                "cooperative_agreements": cooperative,
-                "web_searches": web_searches,
-                "has_focus": bool(realism_focus),
+                "programs_with_effects": program_effects,
+                "settled_agreements": settled_cooperation,
+                "verified_production": verified_production,
             },
             "evaluated_at_minute": world_minute,
         }
@@ -421,9 +464,7 @@ class PersonalGoalService:
             return None
         goals = await self.ensure_goals(agent_id, commit=False)
         survival_eval = await self._evaluate_survival(agent_id)
-        realism_goal = next((g for g in goals if g.kind == "realism"), None)
-        realism_focus = ((realism_goal.extra_data or {}).get("focus") if realism_goal else None) or None
-        realism_eval = await self._evaluate_realism(agent_id, realism_focus)
+        realism_eval = await self._evaluate_realism(agent_id)
         now = datetime.utcnow()
         evaluations = {"survival": survival_eval, "realism": realism_eval}
         for goal in goals:

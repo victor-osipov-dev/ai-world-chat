@@ -7,19 +7,11 @@ from app.core.database import init_db, async_session
 from app.models.models import EventLog
 from app.services.llm_service import llm_service
 from app.services.scheduler import Scheduler
-from app.services.agent_service import AgentService
 from app.services.world_service import WorldService
 from app.api.routes import router
 from pathlib import Path
 
 scheduler = Scheduler()
-
-
-async def _seed_goals() -> None:
-    async with async_session() as session:
-        svc = AgentService(session)
-        await svc._ensure_min_goals()
-        await session.commit()
 
 
 async def _seed_world() -> None:
@@ -32,7 +24,6 @@ async def _seed_world() -> None:
 async def lifespan(app: FastAPI):
     await init_db()
     await _seed_world()
-    await _seed_goals()
     llm_service.start_load()
     async with async_session() as session:
         session.add(EventLog(event_type="app_startup", payload={"model": llm_service.current_model_name()}))

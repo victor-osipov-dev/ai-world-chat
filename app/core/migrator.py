@@ -164,7 +164,7 @@ async def _performance_indexes(conn: AsyncConnection) -> None:
 
 
 async def _seed_personal_goals(conn: AsyncConnection) -> None:
-    """Give every existing controller its two mandatory personal goals.
+    """Give every existing controller its two diagnostic personal-goal rows.
 
     INSERT OR IGNORE keeps the migration idempotent and never overwrites a
     goal that already carries progress or a strategic focus.
@@ -174,8 +174,8 @@ async def _seed_personal_goals(conn: AsyncConnection) -> None:
          "Keep the humans under my control alive, healthy, fed, hydrated and safe.",
          1),
         ("realism", "Increase realism",
-         "Make the simulation more accurate and believable through cooperation, "
-         "institutions, working programs and verified data.",
+         "Produce grounded, ledger-backed effects: programs that move real stock, "
+         "settled agreements, and verified production.",
          2),
     )
     for kind, title, description, priority in rows:

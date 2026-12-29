@@ -560,7 +560,8 @@ class WorldService:
                 },
             ))
 
-        # Market repricing: active news and order-book imbalance move prices.
+        # Market repricing: only the order book / executed trades move prices;
+        # news is informational and never changes a price by itself.
         market = await MarketService(self.session).advance(end_minute)
 
         # Scheduled production: complete operations whose scheduled end has
@@ -625,11 +626,13 @@ class WorldService:
                 human_id=human.id,
                 payload={
                     "human_name": human.name,
+                    "human_id": human.id,
                     "reason": reason,
                     "hunger": round(human.hunger or 0.0, 2),
                     "health": round(human.health or 0.0, 2),
                     "food": round(food_total, 2),
                     "water": round(water_total, 2),
+                    "energy": round(human.energy or 0.0, 2),
                 },
                 wake_controller=True,
                 processed=False,

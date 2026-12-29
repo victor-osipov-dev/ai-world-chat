@@ -292,36 +292,33 @@ PARAMETERS: dict[str, Parameter] = {
         "threshold; calibrated policy weight, low confidence.",
         "Weight of low-hunger ratio in survival progress.", "goals",
     ),
-    "personal_goal.realism_weight_programs": _p(
-        "personal_goal.realism_weight_programs", 0.25, "weight",
-        "Reproducible published programs share (25%) in realism progress; "
-        "calibrated policy weight, low confidence.",
-        "Weight of published programs in realism progress.", "goals",
+    "personal_goal.realism_weight_program_effects": _p(
+        "personal_goal.realism_weight_program_effects", 0.35, "weight",
+        "Grounded program consequences share (35%) in realism progress: "
+        "distinct programs whose successful run executed at least one "
+        "validated ledger transfer through world_api. Static code, smoke "
+        "tests and declarations earn no credit; calibrated policy weight, "
+        "low confidence.",
+        "Weight of programs with executed ledger effects in realism progress.",
+        "goals",
     ),
-    "personal_goal.realism_weight_verified_runs": _p(
-        "personal_goal.realism_weight_verified_runs", 0.25, "weight",
-        "Verified program executions share (25%) in realism progress; "
-        "calibrated policy weight, low confidence.",
-        "Weight of verified runs in realism progress.", "goals",
+    "personal_goal.realism_weight_settled_cooperation": _p(
+        "personal_goal.realism_weight_settled_cooperation", 0.40, "weight",
+        "Settled cooperation share (40%) in realism progress: agreements "
+        "involving the controller's humans that actually settled through "
+        "the ledger (completed trades, active/repaid loans, executed "
+        "program contracts with accepted transfers, completed production "
+        "contracts). Unsigned proposals and signatures without a ledger "
+        "row earn no credit; calibrated policy weight, low confidence.",
+        "Weight of ledger-settled agreements in realism progress.", "goals",
     ),
-    "personal_goal.realism_weight_cooperation": _p(
-        "personal_goal.realism_weight_cooperation", 0.30, "weight",
-        "Signed/active cooperation agreements share (30%) in realism "
-        "progress (loans, trades, program contracts with real parties); "
-        "calibrated policy weight, low confidence.",
-        "Weight of cooperation agreements in realism progress.", "goals",
-    ),
-    "personal_goal.realism_weight_data": _p(
-        "personal_goal.realism_weight_data", 0.10, "weight",
-        "Verified web/data research share (10%) in realism progress; "
-        "calibrated policy weight, low confidence.",
-        "Weight of verified web research in realism progress.", "goals",
-    ),
-    "personal_goal.realism_weight_focus": _p(
-        "personal_goal.realism_weight_focus", 0.10, "weight",
-        "Declared strategic focus share (10%) in realism progress; "
-        "calibrated policy weight, low confidence.",
-        "Weight of strategic focus in realism progress.", "goals",
+    "personal_goal.realism_weight_verified_production": _p(
+        "personal_goal.realism_weight_verified_production", 0.25, "weight",
+        "Verified production share (25%) in realism progress: production "
+        "goals whose output was objectively verified against the world "
+        "state; planned or claimed production earns no credit; calibrated "
+        "policy weight, low confidence.",
+        "Weight of verified production goals in realism progress.", "goals",
     ),
 
     # ---------- world seeding ----------

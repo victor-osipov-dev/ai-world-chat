@@ -97,7 +97,7 @@ def test_process_wakes_batches_and_acknowledges(tmp_path, monkeypatch):
         ).strip().splitlines()
         assert len(lines) == 2
         first = json.loads(lines[0])
-        assert first["agent_name"] == "Resumable Controller 1"
+        assert first["agent_name"] == "Amina Koroma"
         assert first["events_acknowledged"] == 2
         assert first["pending_after"] == 1
         assert first["action"]["type"] == "message"

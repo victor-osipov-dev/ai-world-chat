@@ -50,6 +50,52 @@ DEFAULT_RUN_DIR = ROOT / "data" / "runs" / "main"
 MINUTES_PER_DAY = 1440
 STATE_VERSION = 1
 
+# Deterministic, distinct controller identities for --agents 1..20. Each has a
+# different role and background so resumable runs do not start with identical
+# clones answering from the same perspective.
+CONTROLLER_PROFILES: tuple[tuple[str, str, str], ...] = (
+    ("Amina Koroma", "Anthropology",
+     "Field anthropologist focused on kinship, oral history, and exchange customs in small-scale societies."),
+    ("Bekele Tadesse", "Agronomy",
+     "Smallholder agronomist with practical experience in soil fertility, seed saving, and rain-fed crop planning."),
+    ("Chen Wei", "Hydrology",
+     "Hydrologist who studies wells, storage, water quality, and seasonal scarcity."),
+    ("Daria Petrova", "Ecology",
+     "Ecologist trained in savanna vegetation, wildlife, and disturbance and recovery dynamics."),
+    ("Elif Yilmaz", "Craft Technology",
+     "Materials artisan versed in stone, bone, fiber, clay, and early metallurgy."),
+    ("Farid Haddad", "Logistics",
+     "Supply planner interested in transport costs, storage losses, and route reliability."),
+    ("Grace Mwangi", "Community Health",
+     "Community health worker focused on nutrition, sanitation, injury care, and maternal health."),
+    ("Hiroshi Sato", "Engineering",
+     "Mechanical engineer who thinks in tolerances, maintenance, and repairable tools."),
+    ("Ines Duarte", "Economics",
+     "Political economist studying exchange, credit, price formation, and risk."),
+    ("Jamal Osei", "Geology",
+     "Field geologist familiar with ore deposits, sedimentary strata, and mineral assays."),
+    ("Kavya Nair", "Ethnobotany",
+     "Ethnobotanist tracking useful plants, seasonality, and food preservation."),
+    ("Lars Andersen", "Meteorology",
+     "Climate observer interested in rainfall patterns, temperature swings, and drought risk."),
+    ("Maya Cohen", "Demography",
+     "Demographer who studies households, fertility, mortality, and age structure."),
+    ("Nadia Rahman", "Shelter and Construction",
+     "Shelter builder focused on local materials, ventilation, and durable construction."),
+    ("Omar Diallo", "Animal Husbandry",
+     "Pastoralist and herd manager tracking fodder, water, breeding, and animal health."),
+    ("Priya Desai", "Accounting",
+     "Bookkeeper who thinks in double-entry balances, provenance, and audit trails."),
+    ("Quentin Laurent", "History of Technology",
+     "Historian of technology and institutions, attentive to precedent and failure."),
+    ("Rosa Alvarez", "Food Science",
+     "Food technologist interested in spoilage, preservation, and safe storage."),
+    ("Sven Johansson", "Forestry",
+     "Forester trained in wood properties, sustainable harvest, and charcoal production."),
+    ("Tariq Aziz", "Negotiation and Mediation",
+     "Mediator experienced in negotiation, agreements, and monitoring commitments."),
+)
+
 
 # ---------- helpers ----------
 def _now() -> str:
@@ -215,10 +261,11 @@ async def init_run(run_dir: Path, humans_per_controller: int = 10,
         Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         async with Session() as session:
             for idx in range(agent_count):
+                name, topic, knowledge = CONTROLLER_PROFILES[idx % len(CONTROLLER_PROFILES)]
                 session.add(Agent(
-                    name=f"Resumable Controller {idx + 1}",
-                    topic="Anthropology",
-                    knowledge="Controller for a persistent long-running simulation.",
+                    name=name,
+                    topic=topic,
+                    knowledge=knowledge,
                     memory=[],
                 ))
             await session.commit()
@@ -342,7 +389,7 @@ def _compact_wake_action(action: dict | None) -> dict | None:
     if not action:
         return None
     keep = (
-        "type", "content", "insight", "next_agent", "web_used", "web_query",
+        "type", "content", "insight", "next_agent",
         "memory_added", "duplicate_skipped", "private_note", "name", "purpose",
         "edit_id", "world_orders", "travel_orders", "contract_actions",
         "focus_actions", "news_actions", "order_actions", "production_actions",

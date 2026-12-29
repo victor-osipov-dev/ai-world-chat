@@ -50,7 +50,7 @@ python run.py
 - `GET /api/agents` - List all agents
 - `POST /api/agents` - Create new agent
 - `GET /api/agents/{id}` - Get agent details (including its two personal goals)
-- `GET /api/agents/{id}/goals` - The agent's mandatory goals (`survival`, `realism`) with live progress (`?evaluate=false` to skip re-scoring)
+- `GET /api/agents/{id}/goals` - The agent's diagnostic goals (`survival`, `realism`) with live progress (`?evaluate=false` to skip re-scoring)
 - `POST /api/agents/{id}/goals/evaluate` - Re-score both goals from the current simulation state
 - `POST /api/agents/{id}/goals/focus` - Set a goal's strategic focus (body: `{"kind": "survival", "focus": "Store water"}`; empty focus clears it)
 - `POST /api/agents/{id}/wake` - Wake agent (one turn)
@@ -340,20 +340,25 @@ porter's round trip to the Pilbara iron deposit is very long; the older syntheti
 air deposit have historical `genesis 88 -> 88` values; re-running them now gives
 89 -> 89.
 
-### Personal goals (survive + increase realism)
+### Personal goals (diagnostic scores)
 
-Every controller agent has exactly two mandatory personal goals, stored in
-`agent_personal_goals` and scored automatically from the real simulation:
+Every controller agent has two diagnostic personal-goal rows in
+`agent_personal_goals`, scored automatically from the real simulation as
+observability metrics (not mandatory prompt instructions):
 
 1. **Survive** (priority 1): alive ratio, average health, humans with secure food and
    water, and humans with low hunger.
-2. **Increase realism** (priority 2): published programs, verified successful program
-   runs, signed cooperation agreements (loans, trades, program contracts) and verified
-   web research, plus a bonus for a declared strategic focus.
+2. **Increase realism** (priority 2): only grounded, ledger-backed consequences —
+   distinct programs with validated `program_transfer` ledger rows, settled cooperation
+   agreements (trades, signed loans, settled contracts) and `ProductionGoal.status ==
+   "verified"`. Static code, bare program runs, focus notes and web searches earn no
+   credit.
 
-The agent sees both goals with their percentages and components in its prompt and can
-steer them with `[[FOCUS: survival | ...]]` / `[[FOCUS: realism | ...]]`. Existing agents
-receive their goals from schema migration 2; new agents get them on creation.
+The prompt does not impose these goals or a goal cycle; agents see a neutral
+description of the world, an honest group aggregate, and optional background notes.
+Agents may optionally keep a private focus note with `[[FOCUS: survival | ...]]` /
+`[[FOCUS: realism | ...]]`. Existing agents receive diagnostic rows from schema
+migration 2; new agents get them on creation.
 
 ### Parameters, units and real-world sources
 
@@ -1004,19 +1009,19 @@ routine integration, API/OpenAPI and prompt block with balanced ledger.
 
 ## Stage 33: calibrated personal-goal weights
 
-- The 10 survival/realism weights are registered in `app/core/parameters.py`
-  under group `goals` with unit `weight`, source and description; defaults
-  preserve the documented sums (survival 0.35/0.20/0.20/0.15/0.10, realism
-  0.25/0.25/0.30/0.10/0.10).
+- The survival/realism weights (8 after Stage 40) are registered in
+  `app/core/parameters.py` under group `goals` with unit `weight`, source and
+  description: survival 0.35/0.20/0.20/0.15/0.10 and realism
+  `program_effects=0.35`, `settled_cooperation=0.40`, `verified_production=0.25`.
 - `PersonalGoalService`: `survival_weights()`/`realism_weights()` read the
   registry; evaluations record `weights_source=parameter_registry` and expose
   weights at top level and inside `evaluation`; `calibrate_goal_weights()`
-  checks normalization, full-state survival=1.0, focus-only=0.1, half
-  saturation at 2 items and monotone saturation; API
+  checks normalization, full-state survival=1.0, zero-consequence realism=0.0,
+  half saturation at 2 items and monotone saturation; API
   `GET /api/world/personal-goals/weights`.
 
 Stage 33 tests (`tests/test_stage33.py`, 2 tests): parameter registration and
-calibration checks; agent evaluation weights/source, focus-only 0.1 and API.
+calibration checks; agent evaluation weights/source and API.
 
 ## Stage 34: reliability calibration, natural cobble tools and loaded-cart wear
 
@@ -1206,7 +1211,42 @@ and that a later invocation continues turn numbering and counters; plus a
 failing controller leaves events pending after four attempts and records the
 failed turn.
 
-## Stage 40+ — remaining future directions
+## Stage 40: emergent architecture rather than protocol theater
+
+- **Neutral prompting**: removed mandatory SURVIVE/INCREASE REALISM system
+  prompt instructions, mandatory personal-goal block, `_ensure_min_goals`,
+  `MIN_ACTIVE_GOALS`, fallback goal seeding and the goal/nudge random rolls in
+  `think_and_respond`. Shared goal rows are shown only as optional background
+  notes; startup goal seeding was removed. External web search injection and
+  `[WEB SEARCH]` prompt docs were removed so all information originates
+  in-world (legacy markers are stripped from chat output).
+- **Complete group observation**: `AgentService._group_state_block` reports an
+  aggregate over ALL controlled humans (living/dead counts, summed food and
+  water from ledger accounts, average health/hunger/energy, food/water-secure
+  counts); the individual list remains capped at 20 with an explicit note that
+  the aggregate covers everyone. `human_wake` payloads now include `human_id`
+  and `energy`; the event journal quotes `food`, `water`, `health`, `energy`,
+  `hunger` and shows observed min-max ranges across collapsed wake groups.
+- **Grounded realism scoring**: the five prompt/artifact-based realism weights
+  were replaced by three consequence weights (`program_effects` 0.35,
+  `settled_cooperation` 0.40, `verified_production` 0.25; `PARAMETERS` 505,
+  `goals` group 9). Credit counts only distinct programs with real
+  `program_transfer` ledger rows, agreements backed by real ledger transactions
+  with matching settled terms, and verified production goals. Focus notes,
+  inert code, bare runs and web searches earn zero.
+- **Honest program smoke tests**: creation smoke tests receive the same
+  read-only `world_api` snapshot as real runs but queued actions are never
+  applied, so a smoke test cannot move ledger stock or earn realism credit.
+- **Distinct resumable controllers**: `scripts/run_resumable_simulation.py`
+  seeds deterministic, distinct names/topics/knowledge roles per controller
+  instead of identical clones; market prompt text states that news is
+  informational and only the order book/trades move prices.
+- Stage 40 tests (`tests/test_stage40.py`, 5 tests): neutral prompt/no auto
+  goals/news does not reprice; complete 25-human aggregate; wake payload and
+  grouped event values; smoke-test snapshot without ledger mutation; distinct
+  resumable identities. Stage 8/33 tests updated for the new scoring and prompt.
+
+## Stage 41+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently
 settled at dispatch), pack-animal veterinary care/feed between trips,

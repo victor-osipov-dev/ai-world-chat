@@ -77,7 +77,7 @@ async def _genesis_count(s):
 
 
 def test_stage35_parameters_process_migration_and_api(tmp_path):
-    assert len(PARAMETERS) == 507
+    assert len(PARAMETERS) == 505
     groups = by_group()
     assert len(groups["logistics"]) == 25
     assert len(groups["equipment"]) == 4

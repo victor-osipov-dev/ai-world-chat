@@ -1,4 +1,4 @@
-"""Stage 8 tests: the two mandatory personal goals (survive + increase realism)."""
+"""Stage 8 tests: the two diagnostic personal goals (survive + increase realism)."""
 import asyncio
 import os
 
@@ -6,7 +6,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
 from app.models.models import (
-    Base, Agent, AgentPersonalGoal, EventLog, Human, SimulationState,
+    Base, Agent, AgentPersonalGoal, EventLog, Human, ProductionGoal, SimulationState,
 )
 from app.services.agent_service import AgentService, FOCUS_RE
 from app.services.contract_service import ContractService
@@ -54,11 +54,11 @@ def _weighted(goal):
     return round(sum(weights[k] * comp[k] for k in weights), 4)
 
 
-def test_goals_created_and_prompt_states_two_primary_goals(tmp_path):
+def test_diagnostic_goals_created_and_prompt_is_neutral(tmp_path):
     async def scenario():
         engine, s, ws, humans = await _setup(tmp_path, "prompt.db")
         try:
-            # seed_world ensures both mandatory goals for every existing agent.
+            # seed_world creates diagnostic goal rows for every existing agent.
             rows = list((await s.execute(
                 select(AgentPersonalGoal).where(AgentPersonalGoal.agent_id == 1)
                 .order_by(AgentPersonalGoal.priority)
@@ -77,7 +77,7 @@ def test_goals_created_and_prompt_states_two_primary_goals(tmp_path):
             )).scalars().all()))
             assert count == 2
 
-            # Creating a new agent automatically gives it the same two goals.
+            # Creating a new agent also gives it the diagnostic rows.
             created = await AgentService(s).create_agent("Fresh Controller", "Geography")
             created_goals = await svc.ensure_goals(created.id)
             assert {g.kind for g in created_goals} == {"survival", "realism"}
@@ -91,7 +91,11 @@ def test_goals_created_and_prompt_states_two_primary_goals(tmp_path):
             assert survival["counts"]["humans_total"] == 6
             assert survival["last_evaluated_minute"] == 360
             assert realism["progress"] == 0.0
-            assert realism["counts"]["programs_authored"] == 0
+            assert realism["counts"] == {
+                "programs_with_effects": 0,
+                "settled_agreements": 0,
+                "verified_production": 0,
+            }
 
             # Progress is persisted.
             row = (await s.execute(
@@ -105,21 +109,33 @@ def test_goals_created_and_prompt_states_two_primary_goals(tmp_path):
 
             agent = await s.get(Agent, 1)
             sim_block = await AgentService(s)._simulation_block(agent)
-            assert "YOUR TWO PERSONAL GOALS" in sim_block
-            assert "SURVIVE — progress 100%" in sim_block
-            assert "INCREASE REALISM — progress 0%" in sim_block
-            assert "FOCUS: survival" in sim_block
-            assert "humans alive 6/6" in sim_block
+            assert "YOUR TWO PERSONAL GOALS" not in sim_block
+            assert "SURVIVE ? progress" not in sim_block
+            assert "GROUP AGGREGATE" in sim_block
+            assert "all 6 living of 6 controlled" in sim_block
+            for field in ("food ", "water ", "avg health ", "avg hunger ", "avg energy "):
+                assert field in sim_block
+            assert "food-secure 6/6" in sim_block
+            assert "water-secure 6/6" in sim_block
 
-            context = await AgentService(s).build_context(agent, [])
+            svc_agent = AgentService(s)
+            assert await svc_agent._goals_block() == ""
+
+            context = await svc_agent.build_context(agent, [])
             system_prompt = context[0]["content"]
-            assert "YOUR TWO PRIMARY GOALS" in system_prompt
-            assert "1. SURVIVE" in system_prompt
-            assert "2. INCREASE REALISM" in system_prompt
-            assert "[[FOCUS: <survival|realism> | short strategic focus]]" in system_prompt
-            # The old single primary goal of "communicate and write scripts" is gone.
-            assert "YOUR PRIMARY GOAL every turn: communicate" not in system_prompt
-            assert "SHARED ACTIVE PROJECTS" in system_prompt
+            assert "YOUR TWO PRIMARY GOALS" not in system_prompt
+            assert "1. SURVIVE" not in system_prompt
+            assert "2. INCREASE REALISM" not in system_prompt
+            assert "SHARED ACTIVE PROJECTS" not in system_prompt
+            assert "GOAL CYCLE is REQUIRED" not in system_prompt
+            assert "MUST propose a new one" not in system_prompt
+            assert "does not change world state or earn credit" in system_prompt
+            assert "No fixed agenda" in system_prompt
+            assert "GROUP AGGREGATE" in system_prompt
+            # No forced project/goal reply protocol or web search.
+            assert "[GOAL ADD]" not in system_prompt
+            assert "[WEB SEARCH]" not in system_prompt
+            assert "reprices the markets" not in system_prompt
         finally:
             await s.close()
             await engine.dispose()
@@ -192,35 +208,45 @@ def test_survival_goal_tracks_human_condition(tmp_path):
     run(scenario())
 
 
-def test_realism_goal_rewards_cooperation_programs_runs_and_data(tmp_path):
+def test_realism_rewards_only_grounded_ledger_consequences(tmp_path):
     async def scenario():
         engine, s, ws, humans = await _setup(tmp_path, "realism.db")
         try:
             aya, mala = humans[0], humans[6]  # Aya (ctrl 1), Mala (ctrl 2)
+            kato = humans[1]  # also controller 1
             svc = PersonalGoalService(s)
             baseline = await svc.evaluate_agent(1, commit=True)
             assert _goal_by_kind(baseline, "realism")["progress"] == 0.0
 
-            # A declared focus contributes the focus weight (10%).
+            # A declared focus is only a private note: zero credit.
             focus_goal = await svc.set_focus(
                 1, "realism", "Turn cooperation into verified contracts", commit=True
             )
             assert focus_goal["focus"] == "Turn cooperation into verified contracts"
-            focused = await svc.evaluate_agent(1, commit=True)
-            focused_goal = _goal_by_kind(focused, "realism")
-            assert focused_goal["components"]["focus"] == 1.0
-            assert focused_goal["progress"] == 0.1
-            assert focused_goal["counts"]["has_focus"] is True
+            focused = _goal_by_kind(await svc.evaluate_agent(1, commit=True), "realism")
+            assert focused["progress"] == 0.0
+            assert focused["counts"] == {
+                "programs_with_effects": 0,
+                "settled_agreements": 0,
+                "verified_production": 0,
+            }
+            assert "focus" not in focused["components"]
 
-            # A published program and a verified successful run.
+            # Publishing and running inert code, or web searches, earns nothing.
             ps = ProgramService(s)
-            program = await ps.create_program(
+            inert = await ps.create_program(
                 1, "WaterAudit", "Audit water stocks", "print('water ok')\n"
             )
-            run_res = await ps.run_program(program.id, agent_id=1)
-            assert run_res["status"] == "success"
+            inert_run = await ps.run_program(inert.id, agent_id=1)
+            assert inert_run["status"] == "success"
+            s.add(EventLog(agent_id=1, event_type="web_search",
+                           payload={"query": "omo valley"}))
+            await s.commit()
+            still_zero = _goal_by_kind(await svc.evaluate_agent(1, commit=True), "realism")
+            assert still_zero["progress"] == 0.0
+            assert still_zero["counts"]["programs_with_effects"] == 0
 
-            # A completed trade with another controller counts as cooperation.
+            # A completed trade and an activated loan settle via ledger rows.
             contracts = ContractService(s)
             trade = await contracts.create_trade(
                 1, aya.name, "food", 1.0, mala.name, "water", 1.0, title="Trade"
@@ -234,44 +260,64 @@ def test_realism_goal_rewards_cooperation_programs_runs_and_data(tmp_path):
             )
             loan_id = loan["agreement_id"]
             pending_eval = _goal_by_kind(await svc.evaluate_agent(1, commit=True), "realism")
-            assert pending_eval["counts"]["cooperative_agreements"] == 1
+            assert pending_eval["counts"]["settled_agreements"] == 1
+            assert pending_eval["counts"]["programs_with_effects"] == 0
 
-            # Signing the loan activates it and adds a second cooperation agreement.
             loan_signed = await contracts.sign(loan_id, 2)
             assert loan_signed["status"] == "active"
 
-            # One verified web research record.
-            s.add(EventLog(agent_id=1, event_type="web_search", payload={"query": "omo valley"}))
+            # A program only counts after a validated world_api transfer moves stock.
+            effect = await ps.create_program(
+                1, "ShareFood", "Move a little food within the group",
+                "import world_api\n"
+                "world_api.transfer('Aya', 'Kato', 'food', 1.0, 'program share')\n"
+                "print('queued')\n",
+            )
+            effect_run = await ps.run_program(effect.id, agent_id=1)
+            assert effect_run["status"] == "success"
+            assert effect_run["world_actions"][0]["ok"] is True
+
+            # Planned production is not verified production.
+            s.add(ProductionGoal(
+                controller_agent_id=1, title="Planned axe", output_resource="stone_axe",
+                output_quantity=1.0, output_unit="piece", status="planned",
+            ))
+            s.add(ProductionGoal(
+                controller_agent_id=1, title="Verified axe", output_resource="stone_axe",
+                output_quantity=1.0, output_unit="piece", status="verified",
+            ))
             await s.commit()
 
             evaluated = await svc.evaluate_agent(1, commit=True)
             realism = _goal_by_kind(evaluated, "realism")
             comp = realism["components"]
             counts = realism["counts"]
-            assert counts["programs_authored"] == 1
-            assert counts["verified_runs"] == 1
-            assert counts["cooperative_agreements"] == 2
-            assert counts["web_searches"] == 1
-            assert comp["programs"] == saturate_evidence(1)
-            assert comp["verified_runs"] == saturate_evidence(1)
-            assert comp["cooperation"] == saturate_evidence(2)
-            assert comp["data"] == saturate_evidence(1)
-            assert comp["focus"] == 1.0
+            assert counts == {
+                "programs_with_effects": 1,
+                "settled_agreements": 2,
+                "verified_production": 1,
+            }
+            assert comp == {
+                "program_effects": saturate_evidence(1),
+                "settled_cooperation": saturate_evidence(2),
+                "verified_production": saturate_evidence(1),
+            }
             expected = (
-                0.25 * saturate_evidence(1) + 0.25 * saturate_evidence(1)
-                + 0.30 * saturate_evidence(2)
-                + 0.10 * saturate_evidence(1) + 0.10 * 1.0
+                0.35 * saturate_evidence(1)
+                + 0.40 * saturate_evidence(2)
+                + 0.25 * saturate_evidence(1)
             )
             assert abs(realism["progress"] - expected) < 1e-3
             assert abs(realism["progress"] - _weighted(realism)) < 1e-4
-            assert realism["progress"] > focused_goal["progress"]
+            assert realism["progress"] > focused["progress"] == 0.0
 
-            # The other controller earns cooperation credit for the trade and loan.
+            # The other controller earns cooperation credit for the trade/loan only.
             other = _goal_by_kind(await svc.evaluate_agent(2, commit=True), "realism")
-            assert other["counts"]["cooperative_agreements"] == 2
-            assert other["counts"]["programs_authored"] == 0
-            assert other["components"]["cooperation"] == saturate_evidence(2)
-            assert abs(other["progress"] - 0.30 * saturate_evidence(2)) < 1e-3
+            assert other["counts"]["settled_agreements"] == 2
+            assert other["counts"]["programs_with_effects"] == 0
+            assert other["counts"]["verified_production"] == 0
+            assert other["components"]["settled_cooperation"] == saturate_evidence(2)
+            assert abs(other["progress"] - 0.40 * saturate_evidence(2)) < 1e-3
 
             # Unknown agent returns None rather than inventing goals.
             assert await svc.evaluate_agent(9999) is None
@@ -335,11 +381,12 @@ def test_focus_marker_parse_strip_and_actions(tmp_path):
 
             evaluated = await PersonalGoalService(s).evaluate_agent(1, commit=True)
             realism_eval = _goal_by_kind(evaluated, "realism")
-            assert realism_eval["counts"]["has_focus"] is True
-            assert realism_eval["progress"] == 0.1
-            # Survival focus shows up in the live prompt block.
+            assert "has_focus" not in realism_eval["counts"]
+            assert realism_eval["progress"] == 0.0
+            # Focus notes are optional private state; the prompt has no goal block.
             block = await svc._simulation_block(agent)
-            assert "Current focus: Store water before the dry season" in block
+            assert "Current focus" not in block
+            assert "GROUP AGGREGATE" in block
         finally:
             await s.close()
             await engine.dispose()

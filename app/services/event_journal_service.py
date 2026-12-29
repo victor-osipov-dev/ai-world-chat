@@ -26,6 +26,7 @@ _EVENT_SUMMARY_KEYS = (
     "goal_status", "scheduled_end_minute", "agreement_id",
     "contract_status", "status", "payment_resource", "payment_amount",
     "message", "human_name", "human_id",
+    "hunger", "health", "food", "water", "energy",
 )
 
 # Queue priority policy (higher = more urgent). Explicitly a simulation
@@ -147,6 +148,20 @@ def _round(value, digits: int = 3):
     if value is None:
         return None
     return round(float(value), digits)
+
+
+def _human_wake_ranges(rows: list[WorldEvent]) -> str:
+    """Compact min-max ranges across collapsed human_wake occurrences."""
+    parts: list[str] = []
+    for key in ("food", "water", "health", "hunger", "energy"):
+        values: list[float] = []
+        for row in rows:
+            value = (row.payload or {}).get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                values.append(float(value))
+        if len(values) >= 2 and max(values) - min(values) > 1e-9:
+            parts.append(f"{key} {min(values):g}-{max(values):g}")
+    return ", ".join(parts)
 
 
 class EventJournalService:
@@ -318,6 +333,10 @@ class EventJournalService:
                     f" [x{count} occurrences; minutes {first_minute}-"
                     f"{last_minute}]"
                 )
+                if latest.event_type == "human_wake":
+                    ranges = _human_wake_ranges(rows)
+                    if ranges:
+                        line += f" [observed ranges: {ranges}]"
             groups.append({
                 "key": key or f"event:{latest.id}",
                 "event_type": latest.event_type,

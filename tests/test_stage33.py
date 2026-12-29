@@ -21,9 +21,9 @@ def run(coro):
 
 
 def test_goal_weights_registered_and_calibrated():
-    assert len(PARAMETERS) == 507
+    assert len(PARAMETERS) == 505
     goals = by_group()["goals"]
-    assert len(goals) == 11
+    assert len(goals) == 9
     for row in goals:
         assert row["unit"] and row["source"] and row["description"]
     surv = survival_weights()
@@ -38,8 +38,8 @@ def test_goal_weights_registered_and_calibrated():
         "water_ratio": 0.15, "low_hunger_ratio": 0.10,
     }
     assert real == {
-        "programs": 0.25, "verified_runs": 0.25, "cooperation": 0.30,
-        "data": 0.10, "focus": 0.10,
+        "program_effects": 0.35, "settled_cooperation": 0.40,
+        "verified_production": 0.25,
     }
     for key, param_key in SURVIVAL_WEIGHT_KEYS.items():
         assert float(param(param_key)) == surv[key]
@@ -51,7 +51,9 @@ def test_goal_weights_registered_and_calibrated():
     assert report["valid"] is True
     assert report["sums"] == {"survival": 1.0, "realism": 1.0}
     assert report["survival_full_state_score"] == 1.0
-    assert report["realism_focus_only_score"] == 0.1
+    assert report["realism_zero_consequence_score"] == 0.0
+    assert report["checks"]["realism_only_grounded_components"] is True
+    assert report["checks"]["realism_zero_consequences_scores_zero"] is True
     assert report["half_saturation_items"] == 2.0
     assert report["saturation_curve"]["0"] == 0.0
     assert report["saturation_curve"]["2"] == 0.5
@@ -97,8 +99,13 @@ def test_goal_evaluation_reports_registry_weights_and_api(tmp_path):
             focused = {
                 g["kind"]: g for g in await svc.evaluate_agent(1, commit=True)
             }
-            assert focused["realism"]["progress"] == 0.1
-            assert focused["realism"]["components"]["focus"] == 1.0
+            assert focused["realism"]["progress"] == 0.0
+            assert "focus" not in focused["realism"]["components"]
+            assert focused["realism"]["counts"] == {
+                "programs_with_effects": 0,
+                "settled_agreements": 0,
+                "verified_production": 0,
+            }
             api_report = await world_personal_goal_weights()
             assert api_report["valid"] is True
             assert api_report["parameter_keys"]["survival"] == SURVIVAL_WEIGHT_KEYS

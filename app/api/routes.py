@@ -453,7 +453,7 @@ async def get_agent(agent_id: int, session: AsyncSession = Depends(get_session))
 @router.get("/agents/{agent_id}/goals")
 async def get_agent_personal_goals(agent_id: int, evaluate: bool = True,
                                    session: AsyncSession = Depends(get_session)):
-    """The agent's two mandatory goals (survival, realism) with live progress."""
+    """The agent's two diagnostic goals (survival, realism) with live progress."""
     service = PersonalGoalService(session)
     agent = await AgentService(session).get_agent(agent_id)
     if not agent:

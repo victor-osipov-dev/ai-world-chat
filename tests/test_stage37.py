@@ -60,7 +60,7 @@ def test_migration_9_adds_insurance_column_and_parameters():
         assert key in keys, key
     for row in logistics:
         assert row["unit"] and row["source"] and row["description"]
-    assert len(PARAMETERS) == 507
+    assert len(PARAMETERS) == 505
 
     async def scenario():
         db = os.path.join(os.environ.get("TEMP", "."), "stage37_legacy.db")

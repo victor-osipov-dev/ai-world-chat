@@ -136,7 +136,7 @@ async def _run_one(pool_size: int, max_tokens: int) -> dict:
                 "prompt_approx_tokens": round(prompt_chars / 4),
                 "system_prompt_chars": len(system_prompt),
                 "context_messages": len(context),
-                "context_has_personal_goals": "YOUR TWO PERSONAL GOALS" in system_prompt,
+                "context_has_group_aggregate": "GROUP AGGREGATE" in system_prompt,
                 "context_has_markets": "MARKETS (" in system_prompt,
                 "context_has_regions": "Known regions" in system_prompt,
                 "generation_seconds": round(generation_seconds, 2),

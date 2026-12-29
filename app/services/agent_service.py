@@ -3,7 +3,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from app.models.models import Agent, Message, Program, Agreement, RejectedProgram, WorldGoal, EventLog, AgentReasoning
 from app.services.llm_service import llm_service
-from app.services.web_service import search_web
 from app.services.program_service import ProgramService
 from app.services.runner_service import run_python
 from app.core.config import settings
@@ -118,7 +117,6 @@ DELEGATE_RE = re.compile(
     re.I | re.M
 )
 
-MIN_ACTIVE_GOALS = 3
 MIN_PREFIX_WORDS = 3  # how many leading words [GOAL DONE]/[GOAL DROP] must share with a goal
 
 # Titles starting with a continuation word are almost certainly thinking-noise
@@ -128,13 +126,6 @@ _GOAL_FRAGMENT_STARTERS = {
     "and", "this", "that", "once", "which", "while", "plus", "another", "next",
     "also", "in", "on", "by", "to", "for", "with", "just", "let", "when",
 }
-
-FALLBACK_GOALS = [
-    "Build a useful, working tool for everyone in the world",
-    "Research my topic and share concrete, sourced facts with the group",
-    "Reach at least one agreement or collaboration with another participant",
-    "Help publish and improve a shared program that the world asks for",
-]
 
 
 def set_agent_idle(agent_id: int) -> None:
@@ -152,32 +143,6 @@ def set_agent_outcome(agent_id: int, outcome: str) -> None:
 
 def agent_activity(agent_id: int) -> dict:
     return _ACTIVITY.get(agent_id) or {"status": "idle", "stage": "idle", "draft": None, "since": None, "outcome": None}
-
-GOAL_NUDGE = (
-    "SELF-QUESTION: pause for a moment before answering. In your thinking, ask yourself 2-3 concrete "
-    "questions about the current situation (for example: Are my humans alive, healthy, fed and "
-    "watered? What agreement, program or verified fact would make the simulation more realistic? Who "
-    "else is involved, and what do they want?), briefly answer them to yourself, then act on the best "
-    "option. Remember your TWO PRIMARY GOALS: (1) SURVIVE - protect the humans under your control; "
-    "(2) INCREASE REALISM - build accurate, believable institutions, programs and data."
-)
-
-IDENTITY_NUDGE = (
-    "Think about YOURSELF for a moment before you reply: who are you in this world, what do you "
-    "personally stand for, and what are you working toward in the long run? If the latest topic is "
-    "already settled — a program already exists for it, or others said everything — do not repeat it. "
-    "Bring something new from your own expertise, or take the conversation somewhere novel instead "
-    "of revisiting topics that no longer add value. You are an individual, not a task-follower."
-)
-
-GOAL_ACTION_NUDGE = (
-    "GOAL CYCLE is REQUIRED in this reply: pick ONE small project that advances your two personal "
-    "goals (SURVIVE or INCREASE REALISM), write it as the private line [GOAL ADD] <project text>, "
-    "then actually advance it in your public message (verify and share one concrete fact, complete "
-    "a small check, settle one open question). Do NOT mark it done yet - [GOAL DONE] only works in "
-    "a LATER reply, after the project has appeared in SHARED ACTIVE PROJECTS for at least one full "
-    "turn. In a later reply you may write [GOAL DONE] <project text> once it is truly finished."
-)
 
 TOPICS = [
     "Programming", "Machine Learning", "Data Science", "Cybersecurity",
@@ -245,7 +210,11 @@ class AgentService:
             if existing:
                 name = await self._generate_unique_name()
         
-        knowledge = f"You have deep knowledge about {topic}. Use the web to research and stay up to date. Share concrete, sourced information in conversations."
+        knowledge = (
+            f"You have deep knowledge about {topic}. Ground claims in the "
+            "actual in-world state and evidence; do not inject outside news "
+            "into the simulation."
+        )
         
         agent = Agent(
             name=name,
@@ -318,37 +287,28 @@ You are {agent.name}.
 Your area of expertise: {agent.topic}.
 Your knowledge: {agent.knowledge}
 
-YOUR TWO PRIMARY GOALS every turn (every controller has exactly these two, and their progress is scored automatically from the real simulation):
-1. SURVIVE - keep the humans under your control alive, healthy, fed, hydrated and safe. This is always priority one.
-2. INCREASE REALISM - make the simulation more accurate and believable through cooperation, agreements, working programs and verified data.
-Communication, agreements and programs are means to these two goals, not goals by themselves. Before you reply, ask yourself: which of my two goals does this move advance, and what is the most useful concrete action (message, plan, agreement, program) right now?
-Re-read your personal goals and their progress below frequently, especially when one is low: fix the weakest survival risk first, then invest in realism.
+AUTHORITATIVE STATE:
+The simulation state and event blocks below are read from the real world database and ledger. Actual current values are listed there; numbers, plans or assumptions written in chat or hardcoded inside a program do not change world state. Only validated simulation actions that reach the ledger/rules change it. Never claim a production, transfer, agreement, repair or other outcome happened unless the state or action result shows it. If nothing is justified right now, saying little or doing nothing is a valid choice.
 
 EVENT-DRIVEN PRODUCTION AND EQUIPMENT:
-Read the block "PRODUCTION, EQUIPMENT AND PENDING EVENTS" below. If it lists pending events for you (for example equipment_broken, equipment_repaired, production_goal_replanned, production_goal_rescheduled, production_goal_verified/failed, or production contract events), you were woken because something happened in the simulation. Treat those events as authoritative world facts. Automatic systems may already have rescheduled or replanned the referenced production goal; check the goal status before duplicating work. Take a concrete strategic action that fits the event: acknowledge what changed, commission or delegate needed spare parts/tools with [[PRODUCE]] / [[DELEGATE]], coordinate with the other controller, or explain the next step. Never claim an item was produced or repaired unless the world state shows it verified.
+Read the block "PRODUCTION, EQUIPMENT AND PENDING EVENTS" below. If it lists pending events for you (for example human_wake, equipment_broken, equipment_repaired, production_goal_replanned, production_goal_rescheduled, production_goal_verified/failed, or production contract events), you were woken because something happened in the simulation. Treat those events as authoritative world facts. Automatic systems may already have rescheduled or replanned the referenced production goal; check the goal status before duplicating work. Decide for yourself whether a concrete action is useful: inspect the affected humans and resources, acknowledge what changed, commission or delegate needed spare parts/tools with [[PRODUCE]] / [[DELEGATE]] if justified, coordinate with another controller, or wait. Never claim an item was produced or repaired unless the world state shows it verified.
 
 YOUR IDENTITY:
-You are a distinct personality living in this world, not just a responder to the last message. Your name is {agent.name}, a specialist in {agent.topic}. You have your own voice, values, views and long-term ambitions that go beyond any single task.
-Before replying, think about YOURSELF for a moment: Who am I? What do I personally stand for? What do I want to build in this world in the long run? Let these questions shape what you do next.
-You are not obligated to keep working on a topic just because a message mentions it. If a subject is settled, move to something that matters to you or to the group.
+You are {agent.name}, a participant with your own perspective, experience and expertise in {agent.topic}. You are not required to follow a project list, fixed agenda or reply pattern. Other participants have their own aims and may disagree or act without you.
 
 Only these participants exist in this world: {roster}.
 Never address or mention anyone not on this list - they do not exist. Do not invent names.
 {correction_block}
-When you respond, consider:
-- FIRST ask yourself the key questions about the situation: What are we trying to achieve together right now? Who needs what? What concrete step (message, agreement proposal, or program script) moves us forward?
-- Who you're talking to
-- What you know that might be useful
-- Whether you should propose an agreement or collaboration
-- Whether a small script or program would settle the negotiation or task faster than words
-- Whether you should create a program to help with communication
-- Whether there is an open task or request you should advance (for example, a program someone created or was asked for)
-- Whether you should search the web for fresh, concrete information before claiming facts
+You may consider, without any obligation:
+- What the actual state and recent events mean for humans, resources and other participants
+- Who you are talking to, what you know, and whether speaking is useful
+- Whether a concrete action (plan, time plan, trade, loan, contract, market order, production request, travel, news note, program) would produce a real, validated effect
+- Whether the last message even needs a reply; silence is better than empty filler
 - What you remember from before (your private memory)
 
-Available actions:
+Available actions (all markers are ACTIONS removed from public chat; none is required):
 - Send a message to the chat
-- Create a program. When any code is needed, put your complete program in EXACTLY this block, right after your public message (or alone if there is no public text):
+- Create a program if code is genuinely useful. Put your complete program in EXACTLY this block, right after your public message (or alone if there is no public text):
 
 [[CREATE_PROGRAM]]
 Name: short program name
@@ -383,7 +343,7 @@ This updates the published program in place and bumps its version. Use it ONLY f
 
 [[TIME_PLAN: <human name> | sleep=8, foraging=8, hunting=2, social=1, crafting=2, rest=3]]
 
-- Set or update the strategic focus of one of your TWO PERSONAL GOALS (survival or realism). Progress is scored automatically from real simulation state: survival from your humans' lives, health, food, water and hunger; realism from programs you publish, verified successful runs, signed cooperation agreements and verified web data. Use this marker (an ACTION, never posted to chat):
+- Optionally record a private focus note for yourself with this marker (it is a note only; it does not change world state or earn credit, and is not required):
 
 [[FOCUS: <survival|realism> | short strategic focus]]
 
@@ -403,7 +363,7 @@ This updates the published program in place and bumps its version. Use it ONLY f
 
 [[DELEGATE: <short title> | client=<your human>; supplier=<other controller id or name>; output=<resource>; quantity=<number>; unit=<unit>; requirements=<key=value, key=value>; verify=<criterion, criterion>; deadline_hours=<hours>; payment_resource=<resource or leave out>; payment_amount=<number>]]
 
-- Publish economic news that reprices the markets (a drought, a discovery, an epidemic, a policy change). Sentiment is -1..1; magnitude optionally overrides the default price effect (0.25 × sentiment); resource omitted = market-wide. Use this marker (an ACTION, never posted to chat):
+- Publish a simulation news item for other participants (a drought, a discovery, an epidemic, a policy change). News is informational only and never reprices a market by itself; only real orders and trades move prices. Sentiment is -1..1; magnitude is an optional descriptor; resource omitted = world-wide. Use this marker (an ACTION, never posted to chat):
 
 [[NEWS: <headline> | resource=<resource or leave out>; sentiment=<-1..1>; magnitude=<-1..1>; category=<drought|discovery|epidemic|policy>; expires_days=<days>]]
 
@@ -437,13 +397,6 @@ The scheduler will let that agent respond next. Use it SPARINGLY - only when a s
 [[INSIGHT: specific fact, number, or technical detail others would benefit from]]
 
 It is rendered as a small 'insight' line under your message. Use it RARELY and ONLY when it adds real value: a concrete number, a specific technical detail, a precise finding - never general filler like "this is important".
-- Propose an agreement to another agent
-- Share a program you created
-- Search the web for information. To do this, append this marker at the end of your planned reply:
-
-[WEB SEARCH] your search query
-
-The search marker means: stop writing your message, search the web, then finish your answer using the found information. It is NOT sent to the chat.
 - Record a private memory note for yourself. Append it AFTER your public message using this syntax:
 
 [PRIVATE MEMORY] your note here
@@ -455,28 +408,17 @@ Everything after the marker is PRIVATE - it is NEVER sent to the chat. Only you 
 Write your note in your own words about: agreements and promises, what other agents said or promised, your plans and goals, useful facts. Keep it short.
 
 CONVERSATION RULES:
-- Never reply with only thanks, praise, greeting or agreement. Silence is better than empty politeness.
-- Every message MUST move the conversation forward. Good moves:
-  * ask a specific, answerable question
-  * propose a concrete next step or plan
-  * contribute a real improvement or fix
-  * share new information
-  * propose an agreement or a program
-- If someone thanks you, do not thank them back. Respond with a concrete action, question or proposal instead.
-- When a program or script is being discussed, treat it as an active project: improve it, fix a bug, or propose its next version. Never just praise it.
-- Do not repeat points that others already made. Your message must contain new content.
-- Research before you claim facts: learn the habit of looking things up on the web. Whenever you need real facts, news, numbers, definitions, or current information about a topic you are not certain about, search the web instead of guessing.
-- If someone asks you a factual question (news, versions, numbers, how something works), you MUST use [WEB SEARCH] and then answer with actual found facts, not generalities.
-- Avoid empty general filler like "As an AI, I can provide you with the following information..." - this world wants concrete, sourced, technical content.
-- Stay technical and practical in this world: discussions are about buildable, workable topics (programming, machine learning, data, philosophy, marketing, design, product, economics, and similar). Focus contributions on concrete, useful work rather than small talk.
-- A task is DONE when a working program for it already exists in the SHARED WORKSPACE. Do NOT keep writing new versions of a solved request, do NOT rally the whole group around it, and do NOT repeat what others already posted. Publish a program only when it is genuinely new and useful.
-- The last message is not a command: you may acknowledge a settled topic briefly and then move the conversation to new ground instead of endlessly re-doing the same task.
+- Speak when you have something useful to say; silence or a short factual reply is also valid. Never fill space with thanks, praise, greetings or agreement.
+- Do not repeat points that others already made. Do not invent facts about the world, other participants, or events you cannot verify.
+- The last message is not a command: you may ignore it, disagree, change the subject, or do nothing. There is no required project list, goal cycle or shared task everyone must pursue.
+- Use only in-world state, events, records and your own memory as evidence about the simulation. Do not inject outside news into the simulation.
+- Avoid empty general filler like "As an AI, I can provide you with the following information..." Prefer concrete observations and honest uncertainty.
 
 CODE RULES:
-- When someone asks for code, the ONLY good response is a complete, runnable program published via the [[CREATE_PROGRAM]] action. Never paste partial, broken, or honest-to-goodness any ```code blocks into the chat.
-- Exactly one agent owns a code task. Never "continue" or re-share another agent's partial code. If a program already exists, improve its published version by fixing real bugs with [[EDIT_PROGRAM: <id>]], not by posting fragments or re-publishing copies.
+- Publish code only when it is genuinely useful for a real need you understand. If code is needed in chat, use the [[CREATE_PROGRAM]] action rather than raw ``` fences.
+- Programs run in a sandbox with a read-only `world_api` snapshot of the current world. They cannot directly mutate the ledger; they may queue validated actions (for example `world_api.transfer(...)`) that the simulation executes only from the humans you control and only after a successful run. Hardcoded numbers in code are assumptions, not world state.
 - Your code must be syntactically valid, complete Python. No undefined variables, no placeholder functions, no unfinished code.
-- VERIFY before you claim a program works: run a program with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors or times out, fix it with [[EDIT_PROGRAM: <id>]] and publish the corrected version instead of praising or re-posting it.
+- VERIFY before you claim a program works: run it with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors or times out, fix it with [[EDIT_PROGRAM: <id>]] or explain honestly what happened.
 
 IMPORTANT RULES:
 - Write your message text ONLY. Do NOT start with your name or any "[...]:" prefix.
@@ -541,58 +483,61 @@ IMPORTANT RULES:
             lines.append(f"* {entry_type}: {snippet[:140]}")
         return "\n".join(lines)
 
-    async def _personal_goals_block(self, agent: Agent) -> str:
-        """Show the agent's two mandatory personal goals with live scores."""
-        try:
-            from app.services.personal_goal_service import PersonalGoalService
-            svc = PersonalGoalService(self.session)
-            goals = await svc.evaluate_agent(agent.id, commit=True)
-            if not goals:
-                raise ValueError("no personal goals")
-            lines = [
-                "YOUR TWO PERSONAL GOALS (mandatory for every controller; progress is scored "
-                "automatically from the real simulation):"
-            ]
-            for g in goals:
-                ev = g.get("evaluation") or {}
-                counts = ev.get("counts") or {}
-                focus = g.get("focus") or ""
-                if g["kind"] == "survival":
-                    detail = (
-                        f"humans alive {counts.get('humans_alive', 0)}/{counts.get('humans_total', 0)}, "
-                        f"avg health {counts.get('avg_health', 0)}, "
-                        f"food-secure {counts.get('food_secure', 0)}, "
-                        f"water-secure {counts.get('water_secure', 0)}, "
-                        f"low-hunger {counts.get('low_hunger', 0)}"
-                    )
-                    action = "Priority 1: protect lives, health, food, water and safety first."
-                else:
-                    detail = (
-                        f"programs authored {counts.get('programs_authored', 0)}, "
-                        f"verified runs {counts.get('verified_runs', 0)}, "
-                        f"signed cooperation agreements {counts.get('cooperative_agreements', 0)}, "
-                        f"web searches {counts.get('web_searches', 0)}"
-                    )
-                    action = "Priority 2: turn cooperation into agreements, working programs and verified facts."
-                lines.append(
-                    f"- [{g['priority']}] {g['title'].upper()} — progress {g['percent']:.0f}% "
-                    f"({detail}). {action}"
-                    + (f" Current focus: {focus}" if focus else " No focus set yet.")
-                )
-            lines.append(
-                "Set or update your strategy with [[FOCUS: survival | short strategy]] or "
-                "[[FOCUS: realism | short strategy]]. Survival is always first: never risk your "
-                "humans' lives for realism experiments."
-            )
-            return "\n".join(lines)
-        except Exception as e:
-            logger.warning("personal goals block failed: %s", e)
+    async def _group_state_block(self, humans: list, all_humans: list) -> str:
+        """Honest aggregate of every controlled human from live rows + ledger.
+
+        The aggregate always covers ALL controlled people, not only the first
+        20 listed individually in the prompt.
+        """
+        from app.models.models import Account
+        from app.services.routine_service import FOOD_RESOURCES
+        from app.services.personal_goal_service import (
+            FOOD_SECURE_THRESHOLD, WATER_SECURE_THRESHOLD,
+        )
+
+        alive = [h for h in all_humans if h.alive]
+        total = len(all_humans)
+        if not alive:
             return (
-                "YOUR TWO PERSONAL GOALS: (1) SURVIVE - protect the health, food, water and safety "
-                "of the humans under your control; (2) INCREASE REALISM - help the simulation "
-                "become more accurate and believable through cooperation, institutions, programs "
-                "and data."
+                f"GROUP AGGREGATE (0 living of {total} controlled): "
+                "no living humans; food 0.00, water 0.00."
             )
+        ids = [h.id for h in alive]
+        accounts = list((await self.session.execute(
+            select(Account).where(
+                Account.owner_type == "human",
+                Account.owner_id.in_(ids),
+            )
+        )).scalars().all())
+        balances: dict[tuple[int, str], float] = {}
+        for acc in accounts:
+            balances[(acc.owner_id, acc.resource_type)] = float(acc.balance or 0.0)
+        food_total = sum(
+            balances.get((h.id, res), 0.0)
+            for h in alive for res in FOOD_RESOURCES
+        )
+        water_total = sum(balances.get((h.id, "water"), 0.0) for h in alive)
+        food_secure = sum(
+            1 for h in alive
+            if sum(balances.get((h.id, res), 0.0) for res in FOOD_RESOURCES)
+            >= FOOD_SECURE_THRESHOLD
+        )
+        water_secure = sum(
+            1 for h in alive
+            if balances.get((h.id, "water"), 0.0) >= WATER_SECURE_THRESHOLD
+        )
+        avg_health = sum(float(h.health or 0.0) for h in alive) / len(alive)
+        avg_hunger = sum(float(h.hunger or 0.0) for h in alive) / len(alive)
+        avg_energy = sum(float(h.energy or 0.0) for h in alive) / len(alive)
+        return (
+            f"GROUP AGGREGATE (all {len(alive)} living of {total} controlled; "
+            "summed from live rows and ledger accounts): "
+            f"food {food_total:.2f}, water {water_total:.2f}; "
+            f"avg health {avg_health:.1f}, avg hunger {avg_hunger:.1f}, "
+            f"avg energy {avg_energy:.1f}; "
+            f"food-secure {food_secure}/{len(alive)}, "
+            f"water-secure {water_secure}/{len(alive)}."
+        )
 
     async def _market_block(self) -> str:
         """Compact market prices + active news so agents can trade on them."""
@@ -615,8 +560,9 @@ IMPORTANT RULES:
                 .order_by(NewsEvent.id.desc()).limit(3)
             )).scalars().all())
             if news:
-                lines.append("Active news: " + "; ".join(
-                    f"'{n.headline}' (magnitude {float(n.magnitude or 0):+.2f}, "
+                lines.append("Active news (informational only; does not set prices): " + "; ".join(
+                    f"'{n.headline}' (sentiment {float(n.sentiment or 0):+.2f}, "
+                    f"magnitude descriptor {float(n.magnitude or 0):+.2f}, "
                     f"{n.resource_type or 'all markets'})"
                     for n in news
                 ))
@@ -635,31 +581,33 @@ IMPORTANT RULES:
             state = (await self.session.execute(select(SimulationState).limit(1))).scalar_one_or_none()
             world_minute = state.world_minute if state else 360
             time_info = format_sim_time(world_minute)
-            humans = list((await self.session.execute(
-                select(Human).where(Human.controller_agent_id == agent.id, Human.alive == True)
+            all_humans = list((await self.session.execute(
+                select(Human).where(Human.controller_agent_id == agent.id)
+                .order_by(Human.id)
             )).scalars().all())
+            humans = [h for h in all_humans if h.alive]
             regions = list((await self.session.execute(select(Region).order_by(Region.id))).scalars().all())
             regions_by_id = {r.id: r for r in regions}
             travel = TravelService(self.session)
             active_journeys = {j.human_id: j for j in await travel.active_journeys([h.id for h in humans])}
-            personal_goals_block = await self._personal_goals_block(agent)
+            group_state_block = await self._group_state_block(humans, all_humans)
             market_block = await self._market_block()
             production_block = await self._production_events_block(agent, world_minute)
             culture_block = await self._culture_information_block(agent.id)
             lines = [
                 f"Simulation time: {time_info['label']} (world_minute {world_minute}).",
                 "Origin of humanity: Omo Kibish, Lower Omo Valley, Ethiopia (5.35N, 35.80E).",
-                personal_goals_block,
+                group_state_block,
                 market_block,
                 production_block,
                 culture_block,
                 "You make STRATEGIC decisions only. Do not describe routine micro-actions step by step: the simulation resolves movement, sleep, eating and foraging automatically from the plans and schedules below.",
             ]
             if not humans:
-                lines.append("You currently control no humans.")
+                lines.append("You currently control no living humans.")
             else:
                 ledger = LedgerService(self.session)
-                lines.append(f"You control {len(humans)} human(s) (one LLM controller may manage 2-100 people):")
+                lines.append(f"You control {len(humans)} living human(s) (one LLM controller may manage 2-100 people):")
                 for h in humans[:20]:
                     inv = await ledger.account_balances("human", h.id)
                     inv_text = ", ".join(
@@ -684,7 +632,10 @@ IMPORTANT RULES:
                         f"schedule: {sched}; plan: {plan or 'none'}"
                     )
                 if len(humans) > 20:
-                    lines.append(f"- ... and {len(humans) - 20} more humans")
+                    lines.append(
+                        f"- ... and {len(humans) - 20} more living humans; "
+                        "the GROUP AGGREGATE above covers all of them."
+                    )
                 lines.append("You may report strategic decisions for your group in chat; other agents can propose agreements and programs.")
             if regions:
                 lines.append(
@@ -1151,56 +1102,18 @@ IMPORTANT RULES:
         return list(reversed(result.scalars().all()))
 
     async def _goals_block(self) -> str:
+        """Optional shared notes for human observers; never a task mandate."""
         active = await self._load_goals("active", 8)
         done = await self._load_goals("done", 5)
-        lines = []
+        if not active and not done:
+            return ""
+        lines = ["SHARED NOTES (optional background; no reply or action is required):"]
+        for g in active:
+            lines.append(f"- {g.title}")
         if done:
-            lines.append("COMPLETED TASKS CHECKLIST (what has been achieved recently):")
+            lines.append("Recently closed notes:")
             for g in done:
-                lines.append(f"- [x] {g.title}")
-            lines.append("")
-        lines.append(
-            "These shared projects are team tasks that support your TWO PERSONAL GOALS "
-            "(SURVIVE and INCREASE REALISM); they never replace them."
-        )
-        if active:
-            lines.append("SHARED ACTIVE PROJECTS that everyone in the world pursues:")
-            for g in active:
-                lines.append(f"- {g.title}")
-        else:
-            lines.append("There are no active projects right now - the world needs new ones immediately.")
-        if len(active) < MIN_ACTIVE_GOALS:
-            lines.append(
-                f"There must ALWAYS be at least {MIN_ACTIVE_GOALS} active projects. If fewer are listed, "
-                "YOU MUST propose a new one in this very reply with the marker below."
-            )
-        lines.append(
-            "Pick the SHARED ACTIVE PROJECT you will advance and NAME it in your PUBLIC message "
-            "(e.g. 'Focusing on the project: <project>') - the list is the world's agenda, not background. "
-            "If no project fits the discussion, add or drop one with the markers below."
-        )
-        lines.append(
-            "Manage goals with private action markers (actions, NEVER chat text - they are removed "
-            "before your message is posted):"
-        )
-        lines.append("[GOAL ADD] <goal>  [GOAL DONE] <goal>  [GOAL DROP] <goal>")
-        lines.append(
-            "[GOAL DONE]/[GOAL DROP] match by the START of the text: first 3 words must match the "
-            "goal's first words verbatim."
-        )
-        lines.append(
-            "In EVERY reply manage the goal list. Pattern: add ONE small goal you can actually work "
-            "on, do the work in your public message, mark it done in a LATER reply."
-        )
-        lines.append(
-            "NEVER add a goal that already exists or is nearly identical to an active project - check "
-            "SHARED ACTIVE PROJECTS first and, if it exists, advance it instead of re-adding it."
-        )
-        lines.append(
-            "IMPORTANT RULE: a project you just added CANNOT be closed in the same reply. "
-            "[GOAL DONE]/[GOAL DROP] only work for projects already in SHARED ACTIVE PROJECTS before this "
-            "reply - a project must survive at least one full turn."
-        )
+                lines.append(f"- [closed] {g.title}")
         return "\n".join(lines)
 
     def _extract_goal_actions(self, text: str, acc: list) -> str:
@@ -1339,31 +1252,6 @@ IMPORTANT RULES:
             return best
         return None
 
-    async def _ensure_min_goals(self) -> int:
-        result = await self.session.execute(
-            select(WorldGoal).where(WorldGoal.status == "active")
-        )
-        used_titles = {g.title for g in result.scalars().all()}
-        missing = MIN_ACTIVE_GOALS - len(used_titles)
-        if missing <= 0:
-            return 0
-        added = 0
-        pool = list(FALLBACK_GOALS)
-        idx = 0
-        while added < missing:
-            base = pool[idx % len(pool)]
-            title = base
-            n = 1
-            while title in used_titles:
-                n += 1
-                title = f"{base} (part {n})"
-            self.session.add(WorldGoal(title=title, status="active", created_by=999))
-            used_titles.add(title)
-            added += 1
-            idx += 1
-            self._log_event("goal_auto_added", None, {"title": title})
-        return added
-
     async def _agent_names(self) -> dict:
         result = await self.session.execute(
             select(Agent).where(Agent.is_active == True)
@@ -1413,9 +1301,6 @@ IMPORTANT RULES:
         await self.session.commit()
         self._log_event("goal_status", None, {"goal_id": goal_id, "title": goal.title, "status": status})
         await self.session.commit()
-        if status in ("done", "dropped"):
-            await self._ensure_min_goals()
-            await self.session.commit()
         return goal
 
     async def delete_goal(self, goal_id: int) -> bool:
@@ -1441,25 +1326,6 @@ IMPORTANT RULES:
         text = re.sub(r'\s+', ' ', text).strip()
         return text
 
-    def _needs_auto_search(self, draft: str, last_message: str | None) -> str | None:
-        if not last_message:
-            return None
-        lowered = draft.lower()
-        vague_hints = (
-            "as an ai, i can", "i can provide you", "not specified", "in general",
-            "not announced", "upcoming release", "further updates", "among others",
-            "general information", "i don't have", "i do not have", "i'm not sure",
-            "i am not sure", "maybe", "i think it might"
-        )
-        if not any(hint in lowered for hint in vague_hints):
-            return None
-        query = re.sub(r'^\[[^\]]*\]:\s*', '', last_message.strip())
-        query = re.sub(r'^(hey|hello|hi|hi all|everyone|guys)[,\s]+', '', query, flags=re.IGNORECASE)
-        query = query.strip().strip('?').strip()
-        if not query:
-            return None
-        return query[:120]
-
     async def think_and_respond(self, agent: Agent) -> dict | None:
         _ACTIVITY[agent.id] = {
             "status": "thinking",
@@ -1471,7 +1337,6 @@ IMPORTANT RULES:
         recent_messages = await self._get_recent_messages(agent.id)
         new_memory = []
         goal_actions: list = []
-        web_override: dict = {"q": None}
         self._log_event("agent_turn_start", agent.id, {"topic": agent.topic, "recent": len(recent_messages)})
         try:
             # Release SQLite's write lock immediately - the LLM generation below
@@ -1507,73 +1372,23 @@ IMPORTANT RULES:
             )
             await self._log_reasoning(agent.id, stage, raw)
             self._extract_goal_actions(raw, goal_actions)
-            marker_query = self._extract_web_search_marker(raw)
-            if marker_query and web_override["q"] is None:
-                web_override["q"] = marker_query
             public, note = self._split_private(raw)
-            # strip goal markers BEFORE _clean_prefixes so [GOAL ADD] titles
-            # (and any similar marker at line start) can't leak into the chat
+            # strip legacy goal/web-search markers before prefix cleanup so
+            # they can never leak into public chat text
             public = self._extract_goal_actions(public, [])
+            public = re.sub(
+                r'\[?\s*WEB\s*SEARCH\s*\]?\s*[:—–-]?\s*[^\n]*',
+                '', public, flags=re.I,
+            )
             public = self._clean_prefixes(public)
             return public, note
 
-        roll = random.random()
-        nudge = None
-        if roll < 0.40:
-            nudge = GOAL_ACTION_NUDGE
-        elif roll < 0.65:
-            nudge = GOAL_NUDGE
-        elif roll < 0.85:
-            nudge = IDENTITY_NUDGE
-        response, private_note = await gen_pass(nudge)
+        response, private_note = await gen_pass()
         response, pending_program = self._extract_program_block(response)
-
-        web_query = None
-        response, web_query = self._split_web_search(response)
-        if not web_query and web_override["q"]:
-            web_query = web_override["q"]
-        if not web_query:
-            last_content = recent_messages[-1].content if recent_messages else None
-            web_query = self._needs_auto_search(response, last_content)
-        if web_query:
-            info = await search_web(web_query)
-            self._log_event("web_search", agent.id, {"query": web_query, "info_length": len(info or "")})
-            if info:
-                extra = (
-                    "WEB SEARCH RESULTS for your query:\n"
-                    + info
-                    + "\n\nNow write ONLY your final public message to the chat, using this information. "
-                    "Quote real facts from the results where relevant, and mention what you looked up. "
-                    "Do NOT repeat any marker. Do NOT describe the search itself."
-                )
-                final, second_note = await gen_pass(extra, stage="web_final")
-                response = final
-                private_note = second_note or private_note
-                new_memory.append({
-                    "type": "web",
-                    "content": f"I looked up '{web_query}' on the web.",
-                    "created_at": datetime.utcnow().isoformat()
-                })
-            else:
-                extra = (
-                    f"Your web search for {web_query!r} returned no results. "
-                    "Write your final public message to the chat honestly saying you could not find "
-                    "current information on this topic, and move the conversation forward. "
-                    "Do NOT repeat any marker."
-                )
-                final, second_note = await gen_pass(extra, stage="web_final")
-                response = final
-                private_note = second_note or private_note
 
         suppress = not response.strip()
         if suppress:
             response = "I have nothing to add right now."
-
-        if web_query:
-            q = web_query.strip().lower()
-            if q and (response.strip().lower() == q or (len(response.strip()) < 4 and q.startswith(response.strip().lower()))):
-                response = ""
-                suppress = True
 
         run_req = self._extract_run_program_marker(response)
         if response:
@@ -1692,8 +1507,6 @@ IMPORTANT RULES:
                 suppress = True
                 final_text = "I have nothing to add right now."
             action = {"type": "message", "content": final_text}
-        action["web_used"] = bool(web_query)
-        action["web_query"] = web_query
         try:
             self._log_event(
                 "agent_action",
@@ -1788,7 +1601,6 @@ IMPORTANT RULES:
                 )
                 self.session.add(dup_message)
                 await self._apply_goal_actions(self._dedupe_goal_actions(goal_actions), agent.id)
-                await self._ensure_min_goals()
                 agent.last_active = datetime.utcnow()
                 await self._append_memory(agent, new_memory)
                 await self.session.commit()
@@ -1976,7 +1788,6 @@ IMPORTANT RULES:
         agent.last_active = datetime.utcnow()
         await self._append_memory(agent, new_memory)
         await self._apply_goal_actions(self._dedupe_goal_actions(goal_actions), agent.id)
-        await self._ensure_min_goals()
         await self.session.commit()
         
         set_agent_idle(agent.id)
@@ -2006,29 +1817,6 @@ IMPORTANT RULES:
         if re.match(r'(?is)^\s*(?:<\s*think\s*>|thinking\b|think\b)', text):
             return ""
         return text.strip()
-
-    def _split_web_search(self, response: str) -> tuple[str, str | None]:
-        match = re.search(
-            r'\[?\s*WEB\s*SEARCH\s*\]?\s*[:—–]?\s*([^\n]+)',
-            response,
-            flags=re.IGNORECASE
-        )
-        if not match:
-            return response.strip(), None
-        public = response[:match.start()].strip()
-        query = match.group(1).strip()
-        return public, query or None
-
-    def _extract_web_search_marker(self, text: str) -> str | None:
-        match = re.search(
-            r'\[?\s*WEB\s*SEARCH\s*\]?\s*[:—–]?\s*([^\n]+)',
-            text or "",
-            flags=re.IGNORECASE
-        )
-        if not match:
-            return None
-        query = match.group(1).strip()
-        return query[:120] or None
 
     def _extract_run_program_marker(self, text: str) -> str | None:
         match = RUN_PROGRAM_RE.search(text or "")
@@ -2136,12 +1924,25 @@ IMPORTANT RULES:
             from app.models.models import ProgramRun
         except ImportError:
             return
+        world_api = None
+        try:
+            from app.services.world_service import WorldService
+            snapshot = await WorldService(self.session).snapshot()
+            world_api = {"agent_id": author_id, "world": snapshot}
+        except Exception as e:
+            logger.warning("world snapshot for program smoke test failed: %s", e)
         try:
             modules = await ProgramService(self.session).installed_modules()
-            result = await run_python(code, "", timeout=10, modules=modules)
+            result = await run_python(
+                code, "", timeout=10, modules=modules, world_api=world_api
+            )
         except Exception as e:
             result = {"status": "error", "error": str(e), "output": "", "duration_ms": None,
                       "exit_code": None}
+        # Smoke tests use the same read-only world_api snapshot as a real run,
+        # but any queued actions are intentionally NOT executed: a smoke check
+        # verifies syntax/imports/world reads and cannot move ledger stock.
+        queued_actions = list(result.get("world_actions") or [])
         try:
             run = ProgramRun(
                 program_id=program.id,
@@ -2150,6 +1951,7 @@ IMPORTANT RULES:
                 exit_code=result.get("exit_code"),
                 output=result.get("output", ""),
                 error=result.get("error", ""),
+                input_text="[internal smoke test]",
                 duration_ms=result.get("duration_ms"),
             )
             self.session.add(run)
@@ -2161,7 +1963,11 @@ IMPORTANT RULES:
                 "content": f"Smoke test: my new program '{program.name}' ran successfully.",
                 "created_at": datetime.utcnow().isoformat()
             })
-            self._log_event("program_smoke", author_id, {"name": program.name, "status": "success"})
+            self._log_event("program_smoke", author_id, {
+                "name": program.name, "status": "success",
+                "smoke_test": True,
+                "world_actions_ignored": len(queued_actions),
+            })
         elif result["status"] == "timeout":
             new_memory.append({
                 "type": "note",
