@@ -1246,7 +1246,38 @@ failed turn.
   grouped event values; smoke-test snapshot without ledger mutation; distinct
   resumable identities. Stage 8/33 tests updated for the new scoring and prompt.
 
-## Stage 41+ — remaining future directions
+## Stage 41: read-only live progress dashboard for resumable runs
+
+`scripts/run_progress_dashboard.py` starts a small FastAPI site for watching a
+long-running run in real time:
+
+```bash
+python scripts/run_progress_dashboard.py \
+  --run-dir data/runs/ai-emergent-1 --host 127.0.0.1 --port 8765
+# open http://127.0.0.1:8765
+```
+
+- `app/services/progress_dashboard_service.py` combines `state.json`,
+  `decade_plan.json`, `events.jsonl`, `wake_results.jsonl` and `decade_run.log`
+  with a cached, strictly read-only SQLite snapshot of `world.db` (TTL 2.5 s).
+  It never writes to the run or acquires the run lock.
+- `scripts/run_resumable_simulation.py` now opens SQLite with `journal_mode=WAL`
+  and `busy_timeout=30000`, so the dashboard can read committed state while a
+  long chunk is writing. If SQLite is temporarily unavailable the service
+  serves the last snapshot and flags it stale instead of failing the page.
+- `app/progress_dashboard.py` exposes `/` (self-contained dark dashboard),
+  `/api/progress` (`Cache-Control: no-store`) and `/healthz`. The page polls
+  every two seconds, can be paused, and shows: a 10-year progress bar, phase
+  (advancing / AI wakes / done / error), ETA and speed, population/food/health/
+  ledger/AI KPI cards, SVG history charts (population, food, health/hunger,
+  ledger transactions), latest world events, orchestrator log, agent dialogue,
+  wake-turn results, agent diagnostic goals, economy/institution counters,
+  markets, recent ledger rows, professions, resource balances and regions.
+- Stage 41 tests (`tests/test_stage41.py`, 3 tests): service snapshot from
+  plan/log/JSONL/DB, wake phase and ETA changes, HTTP page/API/missing-run
+  fallback, and WAL concurrent read while a writer holds a transaction.
+
+## Stage 42+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently
 settled at dispatch), pack-animal veterinary care/feed between trips,

@@ -157,12 +157,27 @@ def _release_lock(lock: Path) -> None:
 
 
 def _engine(run_dir: Path):
+    from sqlalchemy import event
     from sqlalchemy.ext.asyncio import create_async_engine
     db_path = run_dir / "world.db"
-    return create_async_engine(
+    engine = create_async_engine(
         f"sqlite+aiosqlite:///{db_path}",
         connect_args={"timeout": 30},
     )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _sqlite_pragmas(dbapi_connection, connection_record):
+        # WAL lets the read-only progress dashboard query committed state while
+        # a long simulation chunk is still writing its transaction.
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+        finally:
+            cursor.close()
+
+    return engine
 
 
 def _summary(metrics: dict, advance: dict) -> dict:

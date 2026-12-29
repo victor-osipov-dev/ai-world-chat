@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI World — прогресс прогона</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%232563eb'/%3E%3Ctext x='50' y='66' font-size='48' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'%3EAI%3C/text%3E%3C/svg%3E">
+    <style>
+        :root {
+            --bg: #07080d;
+            --panel: #0f111a;
+            --panel2: #141827;
+            --border: #1e2337;
+            --text: #e7eaf3;
+            --muted: #858da3;
+            --dim: #5d6479;
+            --blue: #4a9eff;
+            --cyan: #38bdf8;
+            --green: #4ade80;
+            --amber: #fbbf24;
+            --orange: #fb923c;
+            --red: #f87171;
+            --purple: #a78bfa;
+            --mono: Consolas, "JetBrains Mono", "SF Mono", ui-monospace, monospace;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html { background: var(--bg); }
+        body {
+            font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+            background:
+                radial-gradient(1100px 480px at 12% -10%, rgba(74, 158, 255, 0.10), transparent 62%),
+                radial-gradient(900px 400px at 96% 0%, rgba(167, 139, 250, 0.08), transparent 60%),
+                var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+        }
+        .num { font-variant-numeric: tabular-nums; }
+        .mono { font-family: var(--mono); }
+        header.topbar {
+            position: sticky;
+            top: 0;
+            z-index: 30;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 18px;
+            padding: 14px 26px;
+            background: rgba(8, 9, 15, 0.86);
+            border-bottom: 1px solid var(--border);
+            backdrop-filter: blur(14px);
+        }
+        .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .logo {
+            width: 38px; height: 38px; border-radius: 11px;
+            display: grid; place-items: center;
+            background: linear-gradient(135deg, #2563eb, #7c3aed);
+            font-weight: 800; font-size: 14px; letter-spacing: 0.5px;
+            box-shadow: 0 0 24px rgba(74, 158, 255, 0.35);
+            flex: 0 0 auto;
+        }
+        .brand h1 { font-size: 16px; font-weight: 650; letter-spacing: 0.2px; white-space: nowrap; }
+        .brand .sub { font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55vw; }
+        .live-wrap { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+        .live-pill {
+            display: inline-flex; align-items: center; gap: 8px;
+            padding: 7px 12px; border-radius: 999px;
+            border: 1px solid var(--border); background: var(--panel);
+            font-size: 12px; color: var(--muted);
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
+        .dot.ok { background: var(--green); box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.55); animation: pulse 1.8s infinite; }
+        .dot.err { background: var(--red); }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.55); }
+            70% { box-shadow: 0 0 0 8px rgba(74, 222, 128, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
+        }
+        #last-updated { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+        button.ghost {
+            border: 1px solid var(--border); background: var(--panel); color: var(--text);
+            border-radius: 9px; padding: 7px 12px; font-size: 12px; cursor: pointer;
+            transition: border-color .15s, background .15s;
+        }
+        button.ghost:hover { border-color: var(--blue); background: var(--panel2); }
+        main { max-width: 1640px; margin: 0 auto; padding: 22px 26px 48px; display: flex; flex-direction: column; gap: 16px; }
+        .card {
+            background: linear-gradient(180deg, rgba(20, 24, 39, 0.92), rgba(15, 17, 26, 0.94));
+            border: 1px solid var(--border);
+            border-radius: 15px;
+            padding: 18px 20px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+        }
+        .card h2 {
+            font-size: 12px; text-transform: uppercase; letter-spacing: 1.5px;
+            color: var(--blue); font-weight: 600; margin-bottom: 14px;
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        }
+        .card h2 .meta { font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--muted); font-weight: 400; }
+        .notice {
+            display: none; padding: 10px 14px; border-radius: 10px;
+            background: rgba(251, 191, 36, 0.08); border: 1px solid rgba(251, 191, 36, 0.35);
+            color: var(--amber); font-size: 12px;
+        }
+        .notice.show { display: block; }
+
+        /* Hero */
+        .hero { padding: 22px 24px; position: relative; overflow: hidden; }
+        .hero::after {
+            content: ""; position: absolute; inset: auto -10% -90px auto; width: 460px; height: 220px;
+            background: radial-gradient(closest-side, rgba(74, 158, 255, 0.16), transparent);
+            pointer-events: none;
+        }
+        .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
+        .eyebrow { font-size: 11px; letter-spacing: 2px; color: var(--muted); text-transform: uppercase; margin-bottom: 8px; }
+        .hero-year { font-size: 44px; line-height: 1; font-weight: 750; letter-spacing: -1.2px; font-variant-numeric: tabular-nums; }
+        .hero-year .unit { font-size: 18px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
+        .hero-day { color: var(--muted); font-size: 13px; margin-top: 9px; }
+        .phase-box { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 260px; }
+        .phase-badge {
+            display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+            font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--panel);
+        }
+        .phase-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+        .phase-badge.advancing { color: var(--blue); border-color: rgba(74, 158, 255, 0.45); background: rgba(74, 158, 255, 0.08); }
+        .phase-badge.advancing::before { background: var(--blue); animation: pulse 1.4s infinite; }
+        .phase-badge.wakes { color: var(--purple); border-color: rgba(167, 139, 250, 0.45); background: rgba(167, 139, 250, 0.08); }
+        .phase-badge.wakes::before { background: var(--purple); animation: pulse 1.1s infinite; }
+        .phase-badge.done { color: var(--green); border-color: rgba(74, 222, 128, 0.45); background: rgba(74, 222, 128, 0.08); }
+        .phase-badge.done::before { background: var(--green); }
+        .phase-badge.error { color: var(--red); border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.08); }
+        .phase-badge.error::before { background: var(--red); }
+        .phase-detail { font-size: 12px; color: var(--muted); text-align: right; line-height: 1.5; }
+        .progress-track {
+            margin-top: 20px; height: 10px; border-radius: 999px; background: #171b2c;
+            border: 1px solid #202640; overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%; width: 0%; border-radius: 999px;
+            background: linear-gradient(90deg, #2563eb, #38bdf8 55%, #a78bfa);
+            box-shadow: 0 0 18px rgba(56, 189, 248, 0.45);
+            transition: width .6s ease;
+        }
+        .progress-caption { display: flex; justify-content: space-between; gap: 12px; margin-top: 9px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+        .progress-caption strong { color: var(--text); font-weight: 600; }
+        .hero-mini {
+            display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 10px; margin-top: 18px;
+        }
+        .hero-mini > div { background: rgba(10, 12, 20, 0.55); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+        .hero-mini .label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); margin-bottom: 4px; }
+        .hero-mini .value { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+
+        /* KPIs */
+        .kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+        .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 13px; padding: 15px 16px; min-height: 116px; }
+        .kpi .k-label { font-size: 11px; text-transform: uppercase; letter-spacing: 1.3px; color: var(--muted); margin-bottom: 10px; display: flex; align-items: center; gap: 7px; }
+        .kpi .k-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); flex: 0 0 auto; }
+        .kpi .k-value { font-size: 27px; font-weight: 700; letter-spacing: -0.6px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+        .kpi .k-value small { font-size: 13px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
+        .kpi .k-sub { margin-top: 8px; font-size: 11px; color: var(--muted); line-height: 1.45; }
+        .kpi .k-sub .good { color: var(--green); }
+        .kpi .k-sub .bad { color: var(--red); }
+        .kpi .k-sub .warn { color: var(--amber); }
+
+        /* Charts */
+        .charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+        .chart-box { min-height: 260px; }
+        .chart-box .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 4px; font-size: 11px; color: var(--muted); }
+        .chart-box .legend .item { display: inline-flex; align-items: center; gap: 6px; }
+        .chart-box .legend .swatch { width: 9px; height: 3px; border-radius: 2px; display: inline-block; }
+        .chart-box .legend .last { color: var(--text); font-variant-numeric: tabular-nums; }
+        .chart-svg-wrap svg { width: 100%; height: auto; display: block; overflow: visible; }
+        .chart-empty { height: 200px; display: grid; place-items: center; color: var(--dim); font-size: 12px; }
+
+        /* Panels */
+        .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+        .chips { display: flex; flex-wrap: wrap; gap: 7px; }
+        .chip {
+            display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px;
+            border: 1px solid var(--border); background: rgba(10, 12, 20, 0.55);
+            font-size: 11px; color: var(--muted); white-space: nowrap;
+        }
+        .chip b { color: var(--text); font-weight: 600; }
+        .chip.green { border-color: rgba(74, 222, 128, 0.32); color: var(--green); }
+        .chip.red { border-color: rgba(248, 113, 113, 0.32); color: var(--red); }
+        .chip.amber { border-color: rgba(251, 191, 36, 0.32); color: var(--amber); }
+        .chip.blue { border-color: rgba(74, 158, 255, 0.32); color: var(--blue); }
+        .chip.purple { border-color: rgba(167, 139, 250, 0.32); color: var(--purple); }
+        .feed { display: flex; flex-direction: column; gap: 8px; max-height: 380px; overflow-y: auto; padding-right: 4px; }
+        .feed::-webkit-scrollbar { width: 6px; }
+        .feed::-webkit-scrollbar-thumb { background: #262c44; border-radius: 99px; }
+        .feed-item {
+            background: rgba(10, 12, 20, 0.5); border: 1px solid rgba(30, 35, 55, 0.85);
+            border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.5;
+        }
+        .feed-item .head { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 4px; }
+        .feed-item .who { font-weight: 600; color: var(--text); }
+        .feed-item .when { color: var(--dim); font-size: 11px; white-space: nowrap; }
+        .feed-item .body { color: #c7ccda; white-space: pre-wrap; word-break: break-word; }
+        .feed-item .body.muted { color: var(--dim); font-style: italic; }
+        .feed-item.failed { border-color: rgba(248, 113, 113, 0.35); }
+        .feed-item .tag { font-family: var(--mono); font-size: 10px; padding: 2px 6px; border-radius: 5px; background: #1a1f33; color: var(--muted); }
+        .log-line { display: grid; grid-template-columns: 76px 1fr; gap: 10px; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; padding: 4px 0; border-bottom: 1px solid rgba(30, 35, 55, 0.5); }
+        .log-line:last-child { border-bottom: none; }
+        .log-line .t { color: var(--dim); }
+        .log-line .m { color: #b8c0d6; word-break: break-word; }
+        .log-line.warn .m { color: var(--amber); }
+        .log-line.good .m { color: var(--green); }
+        .log-line.bad .m { color: var(--red); }
+        .log-line.info .m { color: var(--blue); }
+        .empty { color: var(--dim); font-size: 12px; font-style: italic; padding: 10px 2px; }
+
+        .agent-card { background: rgba(10, 12, 20, 0.55); border: 1px solid var(--border); border-radius: 12px; padding: 13px 14px; margin-bottom: 10px; }
+        .agent-card:last-child { margin-bottom: 0; }
+        .agent-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+        .agent-name { font-size: 14px; font-weight: 650; }
+        .agent-topic { color: var(--muted); font-size: 11px; margin-top: 2px; }
+        .agent-knowledge { color: var(--dim); font-size: 11px; line-height: 1.45; margin: 8px 0 10px; }
+        .goal-row { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); margin: 8px 0 4px; }
+        .goal-row b { color: var(--text); font-weight: 600; }
+        .mini-track { height: 5px; border-radius: 99px; background: #1a1f31; overflow: hidden; }
+        .mini-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #2563eb, #38bdf8); }
+        .mini-fill.real { background: linear-gradient(90deg, #7c3aed, #a78bfa); }
+        .goal-counts { color: var(--dim); font-size: 10.5px; margin-top: 4px; line-height: 1.4; }
+        .focus-note { margin-top: 7px; font-size: 11px; color: var(--amber); background: rgba(251, 191, 36, 0.07); border: 1px solid rgba(251, 191, 36, 0.18); border-radius: 7px; padding: 5px 8px; }
+        .focus-note span { color: var(--muted); }
+
+        .stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+        .stat-cell { background: rgba(10, 12, 20, 0.5); border: 1px solid rgba(30, 35, 55, 0.8); border-radius: 9px; padding: 8px 10px; }
+        .stat-cell .s-label { font-size: 10px; text-transform: uppercase; letter-spacing: .7px; color: var(--dim); margin-bottom: 3px; }
+        .stat-cell .s-value { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+        .stat-cell .s-value small { font-size: 10px; color: var(--muted); font-weight: 400; }
+        .sub-head { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); margin: 12px 0 7px; }
+        .market-row, .ledger-row { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(30, 35, 55, 0.45); font-size: 11.5px; }
+        .market-row:last-child, .ledger-row:last-child { border-bottom: none; }
+        .market-row .r { color: var(--text); font-weight: 600; }
+        .market-row .v { color: var(--muted); font-variant-numeric: tabular-nums; }
+        .ledger-row { align-items: flex-start; }
+        .ledger-row .desc { color: #b9c0d4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 62%; }
+        .ledger-row .when { color: var(--dim); font-size: 10.5px; white-space: nowrap; }
+        .ledger-kind { font-family: var(--mono); font-size: 10px; color: var(--blue); background: rgba(74, 158, 255, 0.08); border-radius: 5px; padding: 2px 5px; margin-right: 6px; }
+        .stack { margin-top: 12px; }
+        .stack:first-child { margin-top: 0; }
+        .layer-block { margin-bottom: 14px; }
+        .layer-block:last-child { margin-bottom: 0; }
+        .layer-title { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); margin-bottom: 7px; }
+
+        @media (max-width: 1250px) {
+            .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        }
+        @media (max-width: 980px) {
+            .charts-grid, .two-col { grid-template-columns: 1fr; }
+            .hero-mini { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .brand .sub { max-width: 60vw; }
+            main { padding: 16px; }
+            header.topbar { padding: 12px 16px; }
+        }
+        @media (max-width: 640px) {
+            .kpi-grid { grid-template-columns: 1fr 1fr; }
+            .hero-year { font-size: 34px; }
+            .phase-box { text-align: left; align-items: flex-start; min-width: 0; }
+            .phase-detail { text-align: left; }
+            .stat-grid { grid-template-columns: 1fr 1fr; }
+            .hero-mini { grid-template-columns: 1fr 1fr; }
+        }
+    </style>
+</head>
+<body>
+<header class="topbar">
+    <div class="brand">
+        <div class="logo">AI</div>
+        <div>
+            <h1>AI World — 10-летний прогон</h1>
+            <div class="sub" id="run-meta">загрузка метаданных…</div>
+        </div>
+    </div>
+    <div class="live-wrap">
+        <span class="live-pill"><span class="dot" id="conn-dot"></span><span id="conn-text">подключение…</span></span>
+        <span id="last-updated">—</span>
+        <button class="ghost" id="toggle-live" type="button">Пауза</button>
+    </div>
+</header>
+
+<main>
+    <div class="notice" id="db-warning"></div>
+
+    <section class="card hero">
+        <div class="hero-top">
+            <div>
+                <div class="eyebrow">Прогресс прогона</div>
+                <div class="hero-year"><span id="hero-year">—</span> <span class="unit">/ <span id="hero-total-years">10</span> лет</span></div>
+                <div class="hero-day" id="hero-day">—</div>
+            </div>
+            <div class="phase-box">
+                <span class="phase-badge" id="phase-badge">—</span>
+                <div class="phase-detail" id="phase-detail">—</div>
+            </div>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="progress-caption">
+            <span><strong id="progress-pct">0%</strong> выполнено</span>
+            <span id="eta-text">ETA: оценка…</span>
+        </div>
+        <div class="hero-mini">
+            <div><span class="label">Текущий этап</span><span class="value" id="phase-elapsed">—</span></div>
+            <div><span class="label">Скорость расчёта</span><span class="value" id="speed-text">—</span></div>
+            <div><span class="label">Прошло реального времени</span><span class="value" id="wall-elapsed">—</span></div>
+            <div><span class="label">Осталось игровых дней</span><span class="value" id="remaining-days">—</span></div>
+        </div>
+    </section>
+
+    <section class="kpi-grid">
+        <div class="kpi">
+            <div class="k-label"><span class="k-dot" style="background:var(--green)"></span>Население</div>
+            <div class="k-value"><span id="kpi-pop-alive">—</span> <small id="kpi-pop-total">/ —</small></div>
+            <div class="k-sub" id="kpi-pop-sub">—</div>
+        </div>
+        <div class="kpi">
+            <div class="k-label"><span class="k-dot" style="background:var(--amber)"></span>Запасы</div>
+            <div class="k-value"><span id="kpi-food">—</span> <small>кг</small></div>
+            <div class="k-sub" id="kpi-food-sub">—</div>
+        </div>
+        <div class="kpi">
+            <div class="k-label"><span class="k-dot" style="background:var(--cyan)"></span>Здоровье</div>
+            <div class="k-value"><span id="kpi-health">—</span> <small>/ 100</small></div>
+            <div class="k-sub" id="kpi-health-sub">—</div>
+        </div>
+        <div class="kpi">
+            <div class="k-label"><span class="k-dot" style="background:var(--blue)"></span>Леджер</div>
+            <div class="k-value" id="kpi-ledger">—</div>
+            <div class="k-sub" id="kpi-ledger-sub">—</div>
+        </div>
+        <div class="kpi">
+            <div class="k-label"><span class="k-dot" style="background:var(--purple)"></span>ИИ-агенты</div>
+            <div class="k-value"><span id="kpi-ai-turns">—</span> <small>ходов</small></div>
+            <div class="k-sub" id="kpi-ai-sub">—</div>
+        </div>
+    </section>
+
+    <section class="charts-grid">
+        <div class="card chart-box">
+            <h2>Население <span class="meta">живые / умершие</span></h2>
+            <div id="chart-population"></div>
+        </div>
+        <div class="card chart-box">
+            <h2>Запасы еды <span class="meta">кг у населения</span></h2>
+            <div id="chart-food"></div>
+        </div>
+        <div class="card chart-box">
+            <h2>Здоровье и голод <span class="meta">средние значения, 0–100</span></h2>
+            <div id="chart-health"></div>
+        </div>
+        <div class="card chart-box">
+            <h2>Транзакции леджера <span class="meta" id="chart-tx-meta">—</span></h2>
+            <div id="chart-transactions"></div>
+        </div>
+    </section>
+
+    <section class="two-col">
+        <div class="card">
+            <h2>Последние события мира <span class="meta" id="events-meta">—</span></h2>
+            <div class="chips" id="event-chips" style="margin-bottom: 12px;"></div>
+            <div class="feed" id="latest-events"></div>
+        </div>
+        <div class="card">
+            <h2>Журнал оркестратора <span class="meta">последние 15 строк</span></h2>
+            <div id="log-feed" class="feed" style="max-height: 380px;"></div>
+        </div>
+    </section>
+
+    <section class="two-col">
+        <div class="card">
+            <h2>Диалог ИИ-агентов <span class="meta" id="messages-meta">—</span></h2>
+            <div class="feed" id="messages-feed"></div>
+        </div>
+        <div class="card">
+            <h2>Ходы ИИ (wake) <span class="meta" id="wakes-meta">—</span></h2>
+            <div class="chips" id="wakes-summary" style="margin-bottom: 10px;"></div>
+            <div class="feed" id="wakes-feed" style="max-height: 330px;"></div>
+        </div>
+    </section>
+
+    <section class="two-col">
+        <div class="card">
+            <h2>Агенты и диагностические цели</h2>
+            <div id="agents-list"></div>
+        </div>
+        <div class="card">
+            <h2>Экономика и институты</h2>
+            <div class="stat-grid" id="economy-grid"></div>
+            <div class="sub-head">Рынки</div>
+            <div id="markets-list"></div>
+            <div class="sub-head">Последние транзакции леджера</div>
+            <div id="ledger-recent"></div>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>Слои мира <span class="meta" id="layers-meta">—</span></h2>
+        <div class="layer-block">
+            <div class="layer-title">Профессии</div>
+            <div class="chips" id="professions-list"></div>
+        </div>
+        <div class="layer-block">
+            <div class="layer-title">Балансы людей по ресурсам</div>
+            <div class="chips" id="balances-list"></div>
+        </div>
+        <div class="layer-block">
+            <div class="layer-title">Регионы</div>
+            <div class="chips" id="regions-list"></div>
+        </div>
+    </section>
+</main>
+
+<script>
+(() => {
+    const POLL_MS = 2000;
+    let live = true;
+    let timer = null;
+    let inFlight = false;
+    let lastData = null;
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (value) => String(value ?? "")
+        .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;").replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+
+    function fmtInt(value) {
+        if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
+        return Math.round(Number(value)).toLocaleString("ru-RU");
+    }
+    function fmtNum(value, digits = 1) {
+        if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "—";
+        return Number(value).toLocaleString("ru-RU", {
+            minimumFractionDigits: digits, maximumFractionDigits: digits,
+        });
+    }
+    function fmtDur(seconds) {
+        if (seconds === null || seconds === undefined || Number.isNaN(Number(seconds))) return "—";
+        const s = Math.max(0, Math.round(Number(seconds)));
+        if (s < 60) return `${s} с`;
+        const m = Math.floor(s / 60), rs = s % 60;
+        if (m < 60) return `${m} мин${rs ? " " + rs + " с" : ""}`;
+        const h = Math.floor(m / 60), rm = m % 60;
+        if (h < 24) return `${h} ч ${String(rm).padStart(2, "0")} мин`;
+        const d = Math.floor(h / 24), rh = h % 24;
+        return `${d} д ${String(rh).padStart(2, "0")} ч`;
+    }
+    function fmtAgo(iso) {
+        if (!iso) return "—";
+        const t = Date.parse(iso);
+        if (Number.isNaN(t)) return "—";
+        const diff = Math.max(0, (Date.now() - t) / 1000);
+        if (diff < 60) return `${Math.round(diff)} с назад`;
+        if (diff < 3600) return `${Math.floor(diff / 60)} мин назад`;
+        if (diff < 86400) return `${Math.floor(diff / 3600)} ч назад`;
+        return `${Math.floor(diff / 86400)} д назад`;
+    }
+    function fmtClock(iso) {
+        if (!iso) return "—";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return "—";
+        return d.toLocaleTimeString("ru-RU", {hour12: false});
+    }
+    function fmtGameClock(minute) {
+        const m = Math.max(0, Math.floor(Number(minute) || 0));
+        const day = Math.floor(m / 1440);
+        const hh = String(Math.floor((m % 1440) / 60)).padStart(2, "0");
+        const mm = String(m % 60).padStart(2, "0");
+        return `День ${day} · ${hh}:${mm}`;
+    }
+    function fmtDayNumber(value) {
+        if (value === null || value === undefined) return "—";
+        return Number(value).toLocaleString("ru-RU", {maximumFractionDigits: 1});
+    }
+    function setText(id, value) {
+        const el = $(id);
+        if (el) el.textContent = value ?? "—";
+    }
+    function setHTML(id, html) {
+        const el = $(id);
+        if (el) el.innerHTML = html;
+    }
+
+    function countTotal(counts) {
+        return Object.values(counts || {}).reduce((a, b) => a + Number(b || 0), 0);
+    }
+    function countsLabel(counts) {
+        const entries = Object.entries(counts || {}).filter(([, n]) => Number(n) > 0);
+        if (!entries.length) return "0";
+        return entries.map(([k, n]) => `${k}: ${fmtInt(n)}`).join(" · ");
+    }
+
+    // ---------- SVG chart renderer ----------
+    function niceTick(value, span) {
+        if (value === null || value === undefined || Number.isNaN(value)) return "—";
+        if (Math.abs(value) >= 1000) return Math.round(value).toLocaleString("ru-RU");
+        const digits = span < 1 ? 3 : span < 10 ? 2 : span < 100 ? 1 : 0;
+        return Number(value).toLocaleString("ru-RU", {maximumFractionDigits: digits});
+    }
+    function drawChart(containerId, series, opts = {}) {
+        const el = $(containerId);
+        if (!el) return;
+        const clean = (series || []).map(s => ({
+            name: s.name, color: s.color, area: !!s.area, dashed: !!s.dashed,
+            points: (s.points || []).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)),
+        }));
+        const all = clean.flatMap(s => s.points);
+        if (!all.length) {
+            el.innerHTML = '<div class="chart-empty">Нет данных для графика</div>';
+            return;
+        }
+        const W = 620, H = 235;
+        const pad = {l: 50, r: 16, t: 12, b: 28};
+        let xmin = Math.min(...all.map(p => p.x));
+        let xmax = Math.max(...all.map(p => p.x));
+        if (xmax - xmin < 1e-9) xmax = xmin + 1;
+        let ymin = Math.min(...all.map(p => p.y));
+        let ymax = Math.max(...all.map(p => p.y));
+        if (opts.yMin !== undefined) ymin = Math.min(ymin, opts.yMin);
+        if (opts.yMax !== undefined) ymax = Math.max(ymax, opts.yMax);
+        if (ymax - ymin < 1e-9) { ymax = ymin + 1; ymin = ymin - 1; }
+        const yPadding = (ymax - ymin) * 0.08;
+        ymin -= yPadding; ymax += yPadding;
+        if (opts.clampZero && ymin < 0) ymin = 0;
+        const xScale = x => pad.l + (x - xmin) / (xmax - xmin) * (W - pad.l - pad.r);
+        const yScale = y => H - pad.b - (y - ymin) / (ymax - ymin) * (H - pad.t - pad.b);
+        const span = ymax - ymin;
+
+        let grid = "";
+        const ticks = 4;
+        for (let i = 0; i <= ticks; i++) {
+            const value = ymin + span * i / ticks;
+            const y = yScale(value);
+            grid += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#1c2237" stroke-width="1"/>`;
+            const label = opts.yFormat ? opts.yFormat(value) : niceTick(value, span);
+            grid += `<text x="${pad.l - 8}" y="${y + 3.5}" text-anchor="end" fill="#5f677e" font-size="10">${esc(label)}</text>`;
+        }
+        let xGrid = "";
+        const xTickCount = 4;
+        for (let i = 0; i <= xTickCount; i++) {
+            const xv = xmin + (xmax - xmin) * i / xTickCount;
+            const x = xScale(xv);
+            xGrid += `<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${H - pad.b}" stroke="#161b2d" stroke-width="1"/>`;
+            const label = opts.xFormat ? opts.xFormat(xv) : niceTick(xv, xmax - xmin);
+            const anchor = i === 0 ? "start" : i === xTickCount ? "end" : "middle";
+            xGrid += `<text x="${x}" y="${H - 8}" text-anchor="${anchor}" fill="#5f677e" font-size="10">${esc(label)}</text>`;
+        }
+        let paths = "";
+        const legend = clean.map(s => {
+            if (!s.points.length) return "";
+            const sorted = [...s.points].sort((a, b) => a.x - b.x);
+            const d = sorted.map((p, idx) => `${idx === 0 ? "M" : "L"}${xScale(p.x).toFixed(2)},${yScale(p.y).toFixed(2)}`).join(" ");
+            if (s.area && sorted.length > 1) {
+                const base = yScale(Math.max(ymin, opts.clampZero ? 0 : ymin));
+                const area = `${d} L${xScale(sorted[sorted.length - 1].x).toFixed(2)},${base.toFixed(2)} L${xScale(sorted[0].x).toFixed(2)},${base.toFixed(2)} Z`;
+                paths += `<path d="${area}" fill="${s.color}" opacity="0.09"/>`;
+            }
+            paths += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${s.dashed ? 'stroke-dasharray="5 4"' : ""}/>`;
+            if (sorted.length === 1) {
+                paths += `<circle cx="${xScale(sorted[0].x)}" cy="${yScale(sorted[0].y)}" r="3.5" fill="${s.color}"/>`;
+            }
+            const last = sorted[sorted.length - 1];
+            paths += `<circle cx="${xScale(last.x).toFixed(2)}" cy="${yScale(last.y).toFixed(2)}" r="3.2" fill="${s.color}" stroke="#0f111a" stroke-width="1.5"/>`;
+            const lastLabel = opts.valueFormat ? opts.valueFormat(last.y) : fmtNum(last.y, 2);
+            return `<span class="item"><span class="swatch" style="background:${s.color}"></span>${esc(s.name)} <span class="last">${esc(lastLabel)}</span></span>`;
+        }).join("");
+        el.innerHTML = `<div class="legend">${legend}</div>
+            <div class="chart-svg-wrap">
+            <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || containerId)}">
+                ${grid}${xGrid}${paths}
+            </svg></div>`;
+    }
+
+    // ---------- render sections ----------
+    function renderHero(data) {
+        const p = data.progress || {};
+        const phase = data.phase || {};
+        const run = data.run || {};
+        const walls = (run.walls || {});
+        setText("hero-year", fmtNum(p.year_elapsed ?? 0, 2));
+        setText("hero-total-years", p.total_years ? fmtNum(p.total_years, p.total_years % 1 ? 1 : 0) : "—");
+        const clock = p.clock_hour !== undefined
+            ? ` · ${String(p.clock_hour).padStart(2, "0")}:${String(p.clock_minute).padStart(2, "0")}`
+            : "";
+        setText("hero-day",
+            `Абсолютное время: день ${fmtDayNumber(p.absolute_day)}${clock} · ` +
+            `пройдено ${fmtNum(p.elapsed_days, 1)} из ${fmtNum(p.total_days, 0)} игровых дней`
+        );
+        const fraction = p.fraction === null || p.fraction === undefined ? 0 : p.fraction;
+        $("progress-fill").style.width = `${Math.max(0, Math.min(100, fraction * 100)).toFixed(2)}%`;
+        setText("progress-pct", p.percent === null || p.percent === undefined ? "—" : `${fmtNum(p.percent, 2)}%`);
+
+        const badge = $("phase-badge");
+        const status = phase.status || "unknown";
+        badge.className = `phase-badge ${status}`;
+        badge.textContent = phase.label || status;
+
+        let detail = "";
+        if (status === "advancing") {
+            const days = phase.info && phase.info.chunk_days;
+            detail = days ? `Чанк +${days} дн. · идёт ${fmtDur(phase.elapsed_s)}` : `Идёт расчёт · ${fmtDur(phase.elapsed_s)}`;
+            if (phase.expected_s) detail += ` из ~${fmtDur(phase.expected_s)}`;
+        } else if (status === "wakes") {
+            detail = `Обработка очереди ИИ · прошло ${fmtDur(phase.elapsed_s)}`;
+        } else if (status === "done") {
+            detail = "Все запланированные дни симуляции завершены";
+        } else if (status === "error") {
+            detail = "Проверьте журнал оркестратора";
+        } else if (status === "between" || status === "starting") {
+            detail = `Пауза между шагами · ${fmtDur(phase.elapsed_s)}`;
+        } else {
+            detail = "Ожидание данных журнала";
+        }
+        setText("phase-detail", detail);
+        setText("phase-elapsed", phase.elapsed_s === null || phase.elapsed_s === undefined ? "—" : fmtDur(phase.elapsed_s));
+
+        if (p.eta_seconds === null || p.eta_seconds === undefined) {
+            setText("eta-text", "ETA: появится после первых завершённых чанков");
+        } else if (p.eta_seconds <= 0) {
+            setText("eta-text", "Осталось: 0 · прогон завершён");
+        } else {
+            setText("eta-text", `До финиша ≈ ${fmtDur(p.eta_seconds)}`);
+        }
+        if (p.avg_advance_s_per_day !== null && p.avg_advance_s_per_day !== undefined) {
+            let speed = `${fmtNum(p.avg_advance_s_per_day, 1)} с / игровой день`;
+            if (p.avg_wake_s) speed += ` · ИИ ${fmtDur(p.avg_wake_s)} / ${fmtInt(p.wake_every_days)} дн.`;
+            setText("speed-text", speed);
+        } else {
+            setText("speed-text", "—");
+        }
+        setText("wall-elapsed", walls.wall_elapsed_s === null || walls.wall_elapsed_s === undefined ? "—" : fmtDur(walls.wall_elapsed_s));
+        setText("remaining-days", p.remaining_days === null || p.remaining_days === undefined ? "—" : `${fmtNum(p.remaining_days, 1)} дн.`);
+    }
+
+    function renderKpis(data) {
+        const m = data.metrics || {};
+        const db = data.db || {};
+        const pop = db.population || {};
+        const run = data.run || {};
+        const events = (db.world_events || {});
+        const alerts = [];
+        if (db.available && db.error) alerts.push(`БД временно недоступна (${esc(db.error)}); показан последний снимок.`);
+        if (!db.available) alerts.push(`Не удалось прочитать world.db: ${esc(db.error || "нет данных")}. Метрики берутся из state.json.`);
+        const warning = $("db-warning");
+        if (alerts.length) {
+            warning.innerHTML = alerts.join(" ");
+            warning.classList.add("show");
+        } else {
+            warning.classList.remove("show");
+        }
+
+        setText("kpi-pop-alive", fmtInt(m.alive));
+        const total = pop.total ?? ((Number(m.alive) || 0) + (Number(m.dead) || 0));
+        setText("kpi-pop-total", `/ ${fmtInt(total)}`);
+        setHTML("kpi-pop-sub",
+            `рождений ${fmtInt(m.births_total)} · смертей ${fmtInt(m.deaths_total)}<br>` +
+            `средний возраст ${fmtNum(pop.avg_age, 1)} · регионов ${fmtInt((db.regions || []).length)}`
+        );
+
+        setText("kpi-food", fmtNum(m.food_total, 1));
+        setHTML("kpi-food-sub",
+            `вода ${fmtNum(m.water_total, 1)} л · Gini еды ${fmtNum(m.gini_food, 3)}<br>` +
+            `неравенство ресурсов ${fmtNum(m.gini_resources, 3)}`
+        );
+
+        setText("kpi-health", fmtNum(m.avg_health, 1));
+        setHTML("kpi-health-sub",
+            `голод ${fmtNum(m.avg_hunger, 1)} · энергия ${fmtNum(pop.avg_energy, 1)}`
+        );
+
+        setText("kpi-ledger", fmtInt(m.transactions));
+        const balanced = m.balanced === true;
+        const balancedClass = m.balanced === null || m.balanced === undefined ? "" : (balanced ? "good" : "bad");
+        const balancedLabel = m.balanced === null || m.balanced === undefined ? "нет проверки" : (balanced ? "баланс сходится" : "дисбаланс!");
+        setHTML("kpi-ledger-sub", `<span class="${balancedClass}">${balancedLabel}</span> · последняя транзакция ${fmtAgo(m.chunk_at)}`);
+
+        setText("kpi-ai-turns", fmtInt(run.wake_turns));
+        let aiSub = `обработано событий ${fmtInt(run.wakes_processed)}<br>`;
+        if (db.available) {
+            aiSub += `в очереди ${fmtInt(events.pending)} · всего событий ${fmtInt(events.processed)}`;
+        } else {
+            aiSub += "очередь недоступна без БД";
+        }
+        if (run.wake_retry_turns) aiSub += ` · retry ${fmtInt(run.wake_retry_turns)}`;
+        setHTML("kpi-ai-sub", aiSub);
+    }
+
+    function renderCharts(data) {
+        const hist = data.history || [];
+        const pts = (key) => hist
+            .filter(h => h[key] !== null && h[key] !== undefined)
+            .map(h => ({x: h.run_year, y: Number(h[key])}));
+        const xFormat = v => `${fmtNum(v, 2)} г.`;
+        drawChart("chart-population", [
+            {name: "Живые", color: "#4ade80", area: true, points: pts("alive")},
+            {name: "Умершие", color: "#f87171", points: pts("dead")},
+        ], {label: "Население", xFormat, yFormat: v => fmtInt(v), clampZero: true, yMin: 0, valueFormat: v => fmtInt(v)});
+        drawChart("chart-food", [
+            {name: "Еда, кг", color: "#fbbf24", area: true, points: pts("food_total")},
+        ], {label: "Запасы еды", xFormat, yFormat: v => fmtNum(v, 0), clampZero: true, yMin: 0, valueFormat: v => `${fmtNum(v, 1)} кг`});
+        drawChart("chart-health", [
+            {name: "Здоровье", color: "#38bdf8", points: pts("avg_health")},
+            {name: "Голод", color: "#fb923c", points: pts("avg_hunger")},
+        ], {label: "Здоровье и голод", xFormat, yFormat: v => fmtNum(v, 0), yMin: 0, yMax: 100, valueFormat: v => fmtNum(v, 1)});
+        drawChart("chart-transactions", [
+            {name: "Транзакции", color: "#4a9eff", area: true, points: pts("transactions")},
+        ], {label: "Транзакции", xFormat, yFormat: v => fmtInt(v), clampZero: true, yMin: 0, valueFormat: v => fmtInt(v)});
+        const last = hist[hist.length - 1];
+        if (last) {
+            setText("chart-tx-meta", `Gini еды ${fmtNum(last.gini_food, 3)} · чанк ${last.chunk ?? "—"}`);
+        }
+    }
+
+    function renderEvents(data) {
+        const db = data.db || {};
+        const ev = db.world_events || {};
+        const counts = ev.counts || [];
+        const total = Number(ev.pending || 0) + Number(ev.processed || 0);
+        setText("events-meta", db.available ? `в очереди ${fmtInt(ev.pending)} · обработано ${fmtInt(ev.processed)}` : "БД недоступна");
+        const types = {};
+        for (const row of counts) {
+            const key = row.event_type || "unknown";
+            types[key] = (types[key] || 0) + Number(row.count || 0);
+        }
+        const chipList = [];
+        chipList.push(`<span class="chip ${ev.pending ? "amber" : "green"}">В очереди <b>${fmtInt(ev.pending)}</b></span>`);
+        chipList.push(`<span class="chip blue">Обработано <b>${fmtInt(ev.processed)}</b></span>`);
+        for (const [type, n] of Object.entries(types).sort((a, b) => b[1] - a[1]).slice(0, 6)) {
+            chipList.push(`<span class="chip">${esc(type)} <b>${fmtInt(n)}</b></span>`);
+        }
+        setHTML("event-chips", chipList.join(""));
+
+        const latest = ev.latest || [];
+        if (!latest.length) {
+            setHTML("latest-events", '<div class="empty">Событий пока нет</div>');
+            return;
+        }
+        setHTML("latest-events", latest.slice(0, 10).map(item => {
+            const statusChip = item.processed
+                ? '<span class="chip green">обработано</span>'
+                : '<span class="chip amber">в очереди</span>';
+            return `<div class="feed-item">
+                <div class="head">
+                    <span><span class="tag">${esc(item.event_type)}</span> <span class="who">${esc(item.summary)}</span></span>
+                    <span class="when">${esc(fmtGameClock(item.sim_minute))}</span>
+                </div>
+                <div class="head" style="margin-bottom:0;">${statusChip}<span class="when">#${esc(item.id)}</span></div>
+            </div>`;
+        }).join(""));
+    }
+
+    function renderLog(data) {
+        const entries = [...(data.log || [])].reverse();
+        if (!entries.length) {
+            setHTML("log-feed", '<div class="empty">Журнал оркестратора пуст</div>');
+            return;
+        }
+        setHTML("log-feed", entries.map(entry => {
+            const msg = entry.message || "";
+            let cls = "";
+            if (/^(ERROR|FATAL|INTERRUPTED)/.test(msg)) cls = "bad";
+            else if (msg.startsWith("WAKES")) cls = "warn";
+            else if (msg.startsWith("ADVANCE ")) cls = "info";
+            else if (msg.startsWith("ADVANCED") || msg.startsWith("DONE") || msg.startsWith("START")) cls = "good";
+            return `<div class="log-line ${cls}"><span class="t">${esc(fmtClock(entry.ts))}</span><span class="m">${esc(msg)}</span></div>`;
+        }).join(""));
+    }
+
+    function renderMessages(data) {
+        const db = data.db || {};
+        const messages = db.messages || [];
+        setText("messages-meta", db.available ? `${fmtInt(messages.length)} последних` : "БД недоступна");
+        if (!messages.length) {
+            setHTML("messages-feed", '<div class="empty">Сообщений пока нет — ИИ-агенты ещё не говорили</div>');
+            return;
+        }
+        setHTML("messages-feed", messages.map(msg => `
+            <div class="feed-item">
+                <div class="head">
+                    <span><span class="who">${esc(msg.sender_name || "?")}</span>
+                        <span class="chip" style="margin-left:6px;">${esc(msg.sender_topic || "agent")}</span></span>
+                    <span class="when">${esc(fmtAgo(msg.created_at))} · ${esc(fmtClock(msg.created_at))}</span>
+                </div>
+                <div class="body">${esc(msg.content || "")}</div>
+            </div>`).join(""));
+    }
+
+    function renderWakes(data) {
+        const wake = data.wake_results || {};
+        const recent = wake.recent || [];
+        const failed = Number(wake.failed || 0);
+        setText("wakes-meta", `${fmtInt(wake.total)} ходов`);
+        setHTML("wakes-summary",
+            `<span class="chip ${failed ? "red" : "green"}">Успешных <b>${fmtInt(Number(wake.total || 0) - failed)}</b></span>` +
+            `<span class="chip ${failed ? "red" : ""}">Ошибок <b>${fmtInt(failed)}</b></span>` +
+            `<span class="chip purple">Модель <b>iceman-contributor-free</b></span>`
+        );
+        if (!recent.length) {
+            setHTML("wakes-feed", '<div class="empty">ИИ-ходов пока не было — первое пробуждение запланировано на 90-й игровой день</div>');
+            return;
+        }
+        setHTML("wakes-feed", recent.map(row => {
+            const failedRow = row.status !== "ok";
+            const action = row.action_type ? `<span class="tag">${esc(row.action_type)}</span>` : "";
+            const content = row.content
+                ? `<div class="body">${esc(row.content)}</div>`
+                : (row.error
+                    ? `<div class="body" style="color:var(--red)">${esc(row.error)}</div>`
+                    : '<div class="body muted">Без текстового ответа</div>');
+            return `<div class="feed-item ${failedRow ? "failed" : ""}">
+                <div class="head">
+                    <span><span class="who">Ход #${esc(row.turn)} · ${esc(row.agent_name || "?")}</span> ${action}</span>
+                    <span class="when">${esc(fmtAgo(row.at))} · ${esc(fmtNum(row.latency_seconds, 1))} с</span>
+                </div>
+                ${content}
+                <div class="head" style="margin:6px 0 0;">
+                    <span class="when">событий подтверждено: ${fmtInt(row.events_acknowledged)} · групп: ${fmtInt(row.groups_shown)}</span>
+                    <span class="chip ${failedRow ? "red" : "green"}">${esc(row.status || "?")}</span>
+                </div>
+            </div>`;
+        }).join(""));
+    }
+
+    function renderAgents(data) {
+        const db = data.db || {};
+        const agents = db.agents || [];
+        if (!agents.length) {
+            setHTML("agents-list", '<div class="empty">Агенты не найдены</div>');
+            return;
+        }
+        setHTML("agents-list", agents.map(agent => {
+            const goals = (agent.goals || []).map(goal => {
+                const pct = Math.max(0, Math.min(100, Number(goal.progress || 0) * 100));
+                const real = goal.kind === "realism";
+                const c = goal.counts || {};
+                let countsText = "";
+                if (goal.kind === "survival") {
+                    countsText = `люди ${fmtInt(c.humans_alive)}/${fmtInt(c.humans_total)} · еда-безопасны ${fmtInt(c.food_secure)} · вода-безопасны ${fmtInt(c.water_secure)} · низкий голод ${fmtInt(c.low_hunger)}`;
+                } else {
+                    countsText = `эффекты программ ${fmtInt(c.programs_with_effects)} · соглашения ${fmtInt(c.settled_agreements)} · подтверждённое производство ${fmtInt(c.verified_production)}`;
+                }
+                const focus = goal.focus
+                    ? `<div class="focus-note"><span>фокус:</span> ${esc(goal.focus)}</div>`
+                    : "";
+                return `<div class="goal-row"><span><b>${esc(goal.title || goal.kind)}</b></span><span>${fmtNum(pct, 0)}%</span></div>
+                    <div class="mini-track"><div class="mini-fill ${real ? "real" : ""}" style="width:${pct.toFixed(1)}%"></div></div>
+                    <div class="goal-counts">${esc(countsText)}</div>${focus}`;
+            }).join("");
+            return `<div class="agent-card">
+                <div class="agent-head">
+                    <div>
+                        <div class="agent-name">${esc(agent.name)}</div>
+                        <div class="agent-topic">${esc(agent.topic || "—")} · память: ${fmtInt(agent.memory_count)}</div>
+                    </div>
+                    <span class="chip ${agent.is_active ? "green" : ""}">${agent.is_active ? "активен" : "неактивен"}</span>
+                </div>
+                <div class="agent-knowledge">${esc(agent.knowledge || "")}</div>
+                ${goals || '<div class="empty">Диагностических целей нет</div>'}
+            </div>`;
+        }).join(""));
+    }
+
+    function renderEconomy(data) {
+        const db = data.db || {};
+        const econ = db.economy || {};
+        if (!db.available) {
+            setHTML("economy-grid", '<div class="empty">БД недоступна</div>');
+            setHTML("markets-list", "");
+            setHTML("ledger-recent", "");
+        } else {
+            const cells = [
+                ["Программы", `${fmtInt(econ.programs)}<small> · запусков ${fmtInt(countTotal(econ.program_runs))}</small>`],
+                ["Цели мира", `${fmtInt(countTotal(econ.world_goals))}<small> · ${esc(countsLabel(econ.world_goals))}</small>`],
+                ["Соглашения", `${fmtInt(econ.agreements_active)}<small> / ${fmtInt(econ.agreements)}</small>`],
+                ["Произв. цели", `${fmtInt(countTotal(econ.production_goals))}<small> · ${esc(countsLabel(econ.production_goals))}</small>`],
+                ["Заявки рынка", `${fmtInt(countTotal(econ.market_orders))}<small> · ${esc(countsLabel(econ.market_orders))}</small>`],
+                ["Сделки рынка", `${fmtInt(econ.market_trades)}`],
+                ["Новости", `${fmtInt(econ.news)}`],
+                ["Библиотеки", `${fmtInt(econ.libraries)}<small> · записей ${fmtInt(econ.library_entries)}</small>`],
+                ["Информация", `${fmtInt(econ.information_records)}<small> · черт ${fmtInt(econ.human_traits)}</small>`],
+                ["Склады", `${fmtInt(econ.warehouses)}<small> · рейсов ${fmtInt(econ.shipments)}</small>`],
+                ["Операции", `${fmtInt(econ.production_operations)}`],
+                ["Отклонено программ", `${fmtInt(econ.rejected_programs)}`],
+            ];
+            setHTML("economy-grid", cells.map(([label, value]) =>
+                `<div class="stat-cell"><div class="s-label">${esc(label)}</div><div class="s-value">${value}</div></div>`
+            ).join(""));
+
+            const markets = db.markets || [];
+            setHTML("markets-list", markets.length ? markets.map(m =>
+                `<div class="market-row"><span class="r">${esc(m.resource_type)}</span>
+                 <span class="v">${fmtNum(m.price, 4)} · объём ${fmtNum(m.volume, 2)} · сделок ${fmtInt(m.trades)}</span></div>`
+            ).join("") : '<div class="empty">Рынки не найдены</div>');
+
+            const ledger = db.ledger_recent || [];
+            setHTML("ledger-recent", ledger.length ? ledger.map(tx =>
+                `<div class="ledger-row"><span class="desc"><span class="ledger-kind">${esc(tx.kind)}</span>${esc(tx.description || "")}</span>
+                 <span class="when">${esc(fmtGameClock(tx.sim_minute))}${tx.initiator_name ? " · " + esc(tx.initiator_name) : ""}</span></div>`
+            ).join("") : '<div class="empty">Транзакций пока нет</div>');
+        }
+
+        const layers = [];
+        const profiles = db.professions || [];
+        setHTML("professions-list", profiles.length ? profiles.map(p =>
+            `<span class="chip">${esc(p.name)} <b>${fmtInt(p.count)}</b></span>`
+        ).join("") : '<span class="empty">Нет данных</span>');
+        const balances = db.balances || [];
+        setHTML("balances-list", balances.length ? balances.map(b =>
+            `<span class="chip">${esc(b.resource_type)} <b>${fmtNum(b.balance, 2)}</b></span>`
+        ).join("") : '<span class="empty">Нет данных</span>');
+        const regions = db.regions || [];
+        setHTML("regions-list", regions.length ? regions.map(r =>
+            `<span class="chip">${esc(r.name)} <b>${fmtInt(r.count)}</b></span>`
+        ).join("") : '<span class="empty">Нет данных</span>');
+        setText("layers-meta", db.available ? "живые данные из world.db (read-only)" : "БД недоступна");
+    }
+
+    function render(data) {
+        lastData = data;
+        const run = data.run || {};
+        const cfg = run.config || {};
+        const p = data.progress || {};
+        setText("run-meta",
+            `${run.run_id || "run"} · ${fmtInt(cfg.total_humans)} человек` +
+            (cfg.agent_count ? ` · ${cfg.agent_count} контроллера` : "") +
+            (cfg.seed !== undefined ? ` · seed ${cfg.seed}` : "") +
+            ` · модель ${lastData.wake_results && lastData.wake_results.recent[0] ? (lastData.wake_results.recent[0].model || "—") : "—"}`
+        );
+        renderHero(data);
+        renderKpis(data);
+        renderCharts(data);
+        renderEvents(data);
+        renderLog(data);
+        renderMessages(data);
+        renderWakes(data);
+        renderAgents(data);
+        renderEconomy(data);
+
+        const gen = Date.parse(data.generated_at || "");
+        setText("last-updated", Number.isNaN(gen) ? "—" : `обновлено ${new Date(gen).toLocaleTimeString("ru-RU", {hour12: false})}`);
+        const dot = $("conn-dot"), text = $("conn-text");
+        dot.className = "dot ok";
+        text.textContent = "LIVE";
+        if (p && p.fraction !== null && p.fraction !== undefined) {
+            document.title = `${fmtNum(p.percent, 2)}% · AI World — прогресс прогона`;
+        }
+    }
+
+    async function refresh() {
+        if (inFlight || !live) return;
+        inFlight = true;
+        try {
+            const response = await fetch("/api/progress", {cache: "no-store"});
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            render(data);
+        } catch (error) {
+            const dot = $("conn-dot"), text = $("conn-text");
+            dot.className = "dot err";
+            text.textContent = "нет связи с сервером";
+            // Keep the last rendered data visible, just mark the connection.
+        } finally {
+            inFlight = false;
+            if (live) timer = setTimeout(refresh, POLL_MS);
+        }
+    }
+
+    $("toggle-live").addEventListener("click", () => {
+        live = !live;
+        $("toggle-live").textContent = live ? "Пауза" : "Продолжить";
+        if (live) {
+            clearTimeout(timer);
+            refresh();
+        } else {
+            clearTimeout(timer);
+            $("conn-dot").className = "dot";
+            $("conn-text").textContent = "пауза";
+        }
+    });
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && live) {
+            clearTimeout(timer);
+            refresh();
+        }
+    });
+    refresh();
+})();
+</script>
+</body>
+</html>
