@@ -1,0 +1,11 @@
+{
+  "run_id": "ai-emergent-2",
+  "start_minute": 360,
+  "target_minute": 5256360,
+  "days": 3650,
+  "chunk_days": 4,
+  "wake_every_days": 30,
+  "last_wake_minute": 1711080,
+  "created_at": "2026-12-29T09:25:47.314851+00:00",
+  "updated_at": "2026-12-29T12:47:30.409589+00:00"
+}

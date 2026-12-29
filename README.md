@@ -1496,6 +1496,28 @@ python scripts/run_progress_dashboard.py \
   anti-invented-test wording; dead-spouse widow pairs and conceives; legacy
   estate to spouse and community split, dead accounts zero, balanced ledger.
 
+## Committed run checkpoint: `ai-emergent-2`
+
+The resumable run directory `data/runs/ai-emergent-2/` is tracked as a
+handoff snapshot: `world.db`, `state.json`, `decade_plan.json`, `report.md`,
+`events.jsonl`, `wake_results.jsonl`, `decade_run.log` and `RESUME.md`.
+SQLite WAL was checkpointed and `integrity_check` passed; `world.db-wal`,
+`world.db-shm` and `world.lock` stay ignored/untracked.
+
+Resume the ten-year orchestrator from the repository root with
+`scripts/run_decade.py` (the same loop used for the live run, with a
+repo-relative root):
+
+```bash
+python scripts/run_decade.py --run-dir data/runs/ai-emergent-2 \
+  --days 3650 --chunk-days 4 --wake-every-days 30 \
+  --max-wake-turns 30 --max-critical-wake-turns 8 --batch-groups 12
+```
+
+The committed snapshot is at world minute `1711080` (day 1188), 296 chunks,
+154 wake turns, 17 alive / 36 dead and balanced ledger. See
+`data/runs/ai-emergent-2/RESUME.md` for single-step and dashboard commands.
+
 ## Stage 47+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently

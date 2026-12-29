@@ -2,8 +2,14 @@
 .env
 .env.local
 
-# Runtime data
-data/
+# Runtime data (track the committed resumable run snapshot; ignore live SQLite temp files)
+data/*
+!data/runs/
+data/runs/*
+!data/runs/ai-emergent-2/
+data/runs/ai-emergent-2/world.db-shm
+data/runs/ai-emergent-2/world.db-wal
+data/runs/ai-emergent-2/world.lock
 
 # Models (large binary files)
 models/

@@ -1,0 +1,704 @@
+[2026-12-29T09:25:47.316847+00:00] START run=ai-emergent-2 days=3650 start_minute=360 target_minute=5256360 chunk_days=4 wake_every_days=30
+[2026-12-29T09:25:47.319845+00:00] ADVANCE 4d from minute 360 (remaining 3650d)
+[2026-12-29T09:26:13.235060+00:00] ADVANCED to minute 6120 (day 4, 4d elapsed) in 25.9s
+[2026-12-29T09:26:13.378752+00:00] ADVANCE 4d from minute 6120 (remaining 3646d)
+[2026-12-29T09:26:34.330984+00:00] ADVANCED to minute 11880 (day 8, 8d elapsed) in 20.9s
+[2026-12-29T09:26:34.509733+00:00] ADVANCE 4d from minute 11880 (remaining 3642d)
+[2026-12-29T09:26:56.075094+00:00] ADVANCED to minute 17640 (day 12, 12d elapsed) in 21.6s
+[2026-12-29T09:26:56.240149+00:00] ADVANCE 4d from minute 17640 (remaining 3638d)
+[2026-12-29T09:27:17.641801+00:00] ADVANCED to minute 23400 (day 16, 16d elapsed) in 21.4s
+[2026-12-29T09:27:17.823404+00:00] ADVANCE 4d from minute 23400 (remaining 3634d)
+[2026-12-29T09:27:40.437179+00:00] ADVANCED to minute 29160 (day 20, 20d elapsed) in 22.6s
+[2026-12-29T09:27:40.643280+00:00] ADVANCE 4d from minute 29160 (remaining 3630d)
+[2026-12-29T09:28:09.350602+00:00] ADVANCED to minute 34920 (day 24, 24d elapsed) in 28.7s
+[2026-12-29T09:28:09.558971+00:00] ADVANCE 4d from minute 34920 (remaining 3626d)
+[2026-12-29T09:28:32.402529+00:00] ADVANCED to minute 40680 (day 28, 28d elapsed) in 22.8s
+[2026-12-29T09:28:32.623181+00:00] ADVANCE 4d from minute 40680 (remaining 3622d)
+[2026-12-29T09:28:54.829224+00:00] ADVANCED to minute 46440 (day 32, 32d elapsed) in 22.2s
+[2026-12-29T09:28:54.830839+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T09:32:27.306498+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=6 acked=400 pending 400->0 failed_turns=0 in 212.5s
+[2026-12-29T09:32:27.323201+00:00] ADVANCE 4d from minute 46440 (remaining 3618d)
+[2026-12-29T09:32:48.937931+00:00] ADVANCED to minute 52200 (day 36, 36d elapsed) in 21.6s
+[2026-12-29T09:32:49.065272+00:00] ADVANCE 4d from minute 52200 (remaining 3614d)
+[2026-12-29T09:33:11.221362+00:00] ADVANCED to minute 57960 (day 40, 40d elapsed) in 22.2s
+[2026-12-29T09:33:11.389635+00:00] ADVANCE 4d from minute 57960 (remaining 3610d)
+[2026-12-29T09:33:33.042805+00:00] ADVANCED to minute 63720 (day 44, 44d elapsed) in 21.7s
+[2026-12-29T09:33:33.209258+00:00] ADVANCE 4d from minute 63720 (remaining 3606d)
+[2026-12-29T09:33:55.250442+00:00] ADVANCED to minute 69480 (day 48, 48d elapsed) in 22.0s
+[2026-12-29T09:33:55.423077+00:00] ADVANCE 4d from minute 69480 (remaining 3602d)
+[2026-12-29T09:34:40.458966+00:00] ADVANCED to minute 75240 (day 52, 52d elapsed) in 45.0s
+[2026-12-29T09:34:40.836487+00:00] ADVANCE 4d from minute 75240 (remaining 3598d)
+[2026-12-29T09:35:27.217145+00:00] ADVANCED to minute 81000 (day 56, 56d elapsed) in 46.4s
+[2026-12-29T09:35:27.515259+00:00] ADVANCE 4d from minute 81000 (remaining 3594d)
+[2026-12-29T09:35:58.805769+00:00] ADVANCED to minute 86760 (day 60, 60d elapsed) in 31.3s
+[2026-12-29T09:35:59.179852+00:00] ADVANCE 4d from minute 86760 (remaining 3590d)
+[2026-12-29T09:36:31.802988+00:00] ADVANCED to minute 92520 (day 64, 64d elapsed) in 32.6s
+[2026-12-29T09:36:31.804989+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T09:39:54.400082+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=6 acked=400 pending 400->0 failed_turns=0 in 202.6s
+[2026-12-29T09:39:54.434671+00:00] ADVANCE 4d from minute 92520 (remaining 3586d)
+[2026-12-29T09:40:17.202310+00:00] ADVANCED to minute 98280 (day 68, 68d elapsed) in 22.8s
+[2026-12-29T09:40:17.410589+00:00] ADVANCE 4d from minute 98280 (remaining 3582d)
+[2026-12-29T09:40:40.189236+00:00] ADVANCED to minute 104040 (day 72, 72d elapsed) in 22.8s
+[2026-12-29T09:40:40.347171+00:00] ADVANCE 4d from minute 104040 (remaining 3578d)
+[2026-12-29T09:41:03.341175+00:00] ADVANCED to minute 109800 (day 76, 76d elapsed) in 23.0s
+[2026-12-29T09:41:03.571650+00:00] ADVANCE 4d from minute 109800 (remaining 3574d)
+[2026-12-29T09:41:34.542975+00:00] ADVANCED to minute 115560 (day 80, 80d elapsed) in 31.0s
+[2026-12-29T09:41:34.886474+00:00] ADVANCE 4d from minute 115560 (remaining 3570d)
+[2026-12-29T09:42:16.483597+00:00] ADVANCED to minute 121320 (day 84, 84d elapsed) in 41.6s
+[2026-12-29T09:42:16.828839+00:00] ADVANCE 4d from minute 121320 (remaining 3566d)
+[2026-12-29T09:42:47.621502+00:00] ADVANCED to minute 127080 (day 88, 88d elapsed) in 30.8s
+[2026-12-29T09:42:48.069578+00:00] ADVANCE 4d from minute 127080 (remaining 3562d)
+[2026-12-29T09:43:11.212106+00:00] ADVANCED to minute 132840 (day 92, 92d elapsed) in 23.1s
+[2026-12-29T09:43:11.500014+00:00] ADVANCE 4d from minute 132840 (remaining 3558d)
+[2026-12-29T09:43:49.574352+00:00] ADVANCED to minute 138600 (day 96, 96d elapsed) in 38.1s
+[2026-12-29T09:43:49.577355+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T09:48:14.596154+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=6 acked=400 pending 400->0 failed_turns=0 in 265.0s
+[2026-12-29T09:48:14.623240+00:00] ADVANCE 4d from minute 138600 (remaining 3554d)
+[2026-12-29T09:48:42.311102+00:00] ADVANCED to minute 144360 (day 100, 100d elapsed) in 27.7s
+[2026-12-29T09:48:42.495234+00:00] ADVANCE 4d from minute 144360 (remaining 3550d)
+[2026-12-29T09:49:10.861482+00:00] ADVANCED to minute 150120 (day 104, 104d elapsed) in 28.4s
+[2026-12-29T09:49:47.250347+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 100->99 failed_turns=0 in 36.4s
+[2026-12-29T09:49:47.266914+00:00] ADVANCE 4d from minute 150120 (remaining 3546d)
+[2026-12-29T09:50:11.505921+00:00] ADVANCED to minute 155880 (day 108, 108d elapsed) in 24.2s
+[2026-12-29T09:51:35.350444+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 149->148 failed_turns=0 in 83.8s
+[2026-12-29T09:51:35.372612+00:00] ADVANCE 4d from minute 155880 (remaining 3542d)
+[2026-12-29T09:52:13.851588+00:00] ADVANCED to minute 161640 (day 112, 112d elapsed) in 38.5s
+[2026-12-29T09:53:02.995647+00:00] CRITICAL_WAKES done provider=opencode turns=2 acked=2 critical 2->0 pending 197->195 failed_turns=0 in 49.1s
+[2026-12-29T09:53:03.027265+00:00] ADVANCE 4d from minute 161640 (remaining 3538d)
+[2026-12-29T09:53:32.555038+00:00] ADVANCED to minute 167400 (day 116, 116d elapsed) in 29.5s
+[2026-12-29T09:54:45.959525+00:00] CRITICAL_WAKES done provider=opencode turns=2 acked=8 critical 8->0 pending 243->235 failed_turns=0 in 73.4s
+[2026-12-29T09:54:45.964035+00:00] ADVANCE 4d from minute 167400 (remaining 3534d)
+[2026-12-29T09:55:09.460587+00:00] ADVANCED to minute 173160 (day 120, 120d elapsed) in 23.5s
+[2026-12-29T09:55:30.540904+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=2 critical 2->0 pending 277->275 failed_turns=0 in 21.1s
+[2026-12-29T09:55:30.570632+00:00] ADVANCE 4d from minute 173160 (remaining 3530d)
+[2026-12-29T09:55:57.821544+00:00] ADVANCED to minute 178920 (day 124, 124d elapsed) in 27.2s
+[2026-12-29T09:57:09.223759+00:00] CRITICAL_WAKES done provider=opencode turns=2 acked=4 critical 4->0 pending 315->311 failed_turns=0 in 71.4s
+[2026-12-29T09:57:09.242364+00:00] ADVANCE 4d from minute 178920 (remaining 3526d)
+[2026-12-29T09:57:27.863657+00:00] ADVANCED to minute 184680 (day 128, 128d elapsed) in 18.6s
+[2026-12-29T09:57:27.865620+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:01:30.720784+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=6 acked=351 pending 351->0 failed_turns=0 in 242.8s
+[2026-12-29T10:01:30.756450+00:00] ADVANCE 4d from minute 184680 (remaining 3522d)
+[2026-12-29T10:01:48.386732+00:00] ADVANCED to minute 190440 (day 132, 132d elapsed) in 17.6s
+[2026-12-29T10:02:44.626433+00:00] CRITICAL_WAKES done provider=opencode turns=2 acked=5 critical 5->0 pending 32->27 failed_turns=0 in 56.2s
+[2026-12-29T10:02:44.642965+00:00] ADVANCE 4d from minute 190440 (remaining 3518d)
+[2026-12-29T10:02:59.181781+00:00] ADVANCED to minute 196200 (day 136, 136d elapsed) in 14.5s
+[2026-12-29T10:05:50.936220+00:00] CRITICAL_WAKES done provider=opencode turns=2 acked=6 critical 6->0 pending 57->51 failed_turns=0 in 171.8s
+[2026-12-29T10:05:50.953829+00:00] ADVANCE 4d from minute 196200 (remaining 3514d)
+[2026-12-29T10:06:04.397764+00:00] ADVANCED to minute 201960 (day 140, 140d elapsed) in 13.5s
+[2026-12-29T10:06:04.590018+00:00] ADVANCE 4d from minute 201960 (remaining 3510d)
+[2026-12-29T10:06:18.345088+00:00] ADVANCED to minute 207720 (day 144, 144d elapsed) in 13.8s
+[2026-12-29T10:07:08.670795+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 99->98 failed_turns=0 in 50.3s
+[2026-12-29T10:07:08.682805+00:00] ADVANCE 4d from minute 207720 (remaining 3506d)
+[2026-12-29T10:07:22.017542+00:00] ADVANCED to minute 213480 (day 148, 148d elapsed) in 13.3s
+[2026-12-29T10:07:58.767322+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=2 critical 2->0 pending 122->120 failed_turns=0 in 36.8s
+[2026-12-29T10:07:58.788443+00:00] ADVANCE 4d from minute 213480 (remaining 3502d)
+[2026-12-29T10:08:10.110137+00:00] ADVANCED to minute 219240 (day 152, 152d elapsed) in 11.3s
+[2026-12-29T10:09:15.718961+00:00] CRITICAL_WAKES done provider=opencode turns=2 acked=3 critical 3->0 pending 143->140 failed_turns=0 in 65.6s
+[2026-12-29T10:09:15.731976+00:00] ADVANCE 4d from minute 219240 (remaining 3498d)
+[2026-12-29T10:09:26.678000+00:00] ADVANCED to minute 225000 (day 156, 156d elapsed) in 11.0s
+[2026-12-29T10:10:16.099877+00:00] CRITICAL_WAKES done provider=opencode turns=2 acked=4 critical 4->0 pending 163->159 failed_turns=0 in 49.4s
+[2026-12-29T10:10:16.124529+00:00] ADVANCE 4d from minute 225000 (remaining 3494d)
+[2026-12-29T10:17:04.801757+00:00] START run=ai-emergent-2 days=3650 start_minute=360 target_minute=5256360 chunk_days=4 wake_every_days=30
+[2026-12-29T10:17:04.808278+00:00] ADVANCE 4d from minute 225000 (remaining 3494d)
+[2026-12-29T10:17:20.419012+00:00] ADVANCED to minute 230760 (day 160, 160d elapsed) in 15.6s
+[2026-12-29T10:17:20.420004+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:19:05.113650+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=179 pending 179->0 failed_turns=0 in 104.7s
+[2026-12-29T10:19:05.134758+00:00] ADVANCE 4d from minute 230760 (remaining 3490d)
+[2026-12-29T10:19:16.746501+00:00] ADVANCED to minute 236520 (day 164, 164d elapsed) in 11.6s
+[2026-12-29T10:20:14.602750+00:00] CRITICAL_WAKES done provider=opencode turns=2 acked=3 critical 3->0 pending 20->17 failed_turns=0 in 57.9s
+[2026-12-29T10:20:14.620339+00:00] ADVANCE 4d from minute 236520 (remaining 3486d)
+[2026-12-29T10:20:26.435235+00:00] ADVANCED to minute 242280 (day 168, 168d elapsed) in 11.8s
+[2026-12-29T10:21:02.929107+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 36->35 failed_turns=0 in 36.5s
+[2026-12-29T10:21:02.946659+00:00] ADVANCE 4d from minute 242280 (remaining 3482d)
+[2026-12-29T10:21:15.881700+00:00] ADVANCED to minute 248040 (day 172, 172d elapsed) in 12.9s
+[2026-12-29T10:21:42.868897+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=2 critical 2->0 pending 54->52 failed_turns=0 in 27.0s
+[2026-12-29T10:21:42.889459+00:00] ADVANCE 4d from minute 248040 (remaining 3478d)
+[2026-12-29T10:21:53.924470+00:00] ADVANCED to minute 253800 (day 176, 176d elapsed) in 11.0s
+[2026-12-29T10:22:45.399945+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=2 critical 2->0 pending 70->68 failed_turns=0 in 51.5s
+[2026-12-29T10:22:45.417072+00:00] ADVANCE 4d from minute 253800 (remaining 3474d)
+[2026-12-29T10:22:56.426670+00:00] ADVANCED to minute 259560 (day 180, 180d elapsed) in 11.0s
+[2026-12-29T10:22:56.624795+00:00] ADVANCE 4d from minute 259560 (remaining 3470d)
+[2026-12-29T10:23:07.843176+00:00] ADVANCED to minute 265320 (day 184, 184d elapsed) in 11.2s
+[2026-12-29T10:23:08.172045+00:00] ADVANCE 4d from minute 265320 (remaining 3466d)
+[2026-12-29T10:23:20.237248+00:00] ADVANCED to minute 271080 (day 188, 188d elapsed) in 12.1s
+[2026-12-29T10:23:20.453629+00:00] ADVANCE 4d from minute 271080 (remaining 3462d)
+[2026-12-29T10:23:32.381779+00:00] ADVANCED to minute 276840 (day 192, 192d elapsed) in 11.9s
+[2026-12-29T10:23:32.382798+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:25:01.839915+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 89.5s
+[2026-12-29T10:25:01.868109+00:00] ADVANCE 4d from minute 276840 (remaining 3458d)
+[2026-12-29T10:25:12.996000+00:00] ADVANCED to minute 282600 (day 196, 196d elapsed) in 11.1s
+[2026-12-29T10:25:44.964914+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 17->16 failed_turns=0 in 32.0s
+[2026-12-29T10:25:44.981534+00:00] ADVANCE 4d from minute 282600 (remaining 3454d)
+[2026-12-29T10:25:55.592993+00:00] ADVANCED to minute 288360 (day 200, 200d elapsed) in 10.6s
+[2026-12-29T10:25:55.764750+00:00] ADVANCE 4d from minute 288360 (remaining 3450d)
+[2026-12-29T10:26:06.869543+00:00] ADVANCED to minute 294120 (day 204, 204d elapsed) in 11.1s
+[2026-12-29T10:26:31.304190+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 50->49 failed_turns=0 in 24.4s
+[2026-12-29T10:26:31.333314+00:00] ADVANCE 4d from minute 294120 (remaining 3446d)
+[2026-12-29T10:26:40.819860+00:00] ADVANCED to minute 299880 (day 208, 208d elapsed) in 9.5s
+[2026-12-29T10:27:01.109062+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 66->65 failed_turns=0 in 20.3s
+[2026-12-29T10:27:01.124276+00:00] ADVANCE 4d from minute 299880 (remaining 3442d)
+[2026-12-29T10:27:10.310021+00:00] ADVANCED to minute 305640 (day 212, 212d elapsed) in 9.2s
+[2026-12-29T10:27:38.186333+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 82->81 failed_turns=0 in 27.9s
+[2026-12-29T10:27:38.210980+00:00] ADVANCE 4d from minute 305640 (remaining 3438d)
+[2026-12-29T10:27:46.869237+00:00] ADVANCED to minute 311400 (day 216, 216d elapsed) in 8.7s
+[2026-12-29T10:28:14.963406+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 98->97 failed_turns=0 in 28.1s
+[2026-12-29T10:28:14.989050+00:00] ADVANCE 4d from minute 311400 (remaining 3434d)
+[2026-12-29T10:28:23.911354+00:00] ADVANCED to minute 317160 (day 220, 220d elapsed) in 8.9s
+[2026-12-29T10:28:24.089501+00:00] ADVANCE 4d from minute 317160 (remaining 3430d)
+[2026-12-29T10:28:33.508769+00:00] ADVANCED to minute 322920 (day 224, 224d elapsed) in 9.4s
+[2026-12-29T10:28:33.510822+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:29:40.161947+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=2 acked=129 pending 129->0 failed_turns=0 in 66.6s
+[2026-12-29T10:29:40.183000+00:00] ADVANCE 4d from minute 322920 (remaining 3426d)
+[2026-12-29T10:29:51.755742+00:00] ADVANCED to minute 328680 (day 228, 228d elapsed) in 11.6s
+[2026-12-29T10:29:51.918039+00:00] ADVANCE 4d from minute 328680 (remaining 3422d)
+[2026-12-29T10:30:00.727599+00:00] ADVANCED to minute 334440 (day 232, 232d elapsed) in 8.8s
+[2026-12-29T10:30:00.866880+00:00] ADVANCE 4d from minute 334440 (remaining 3418d)
+[2026-12-29T10:30:10.441263+00:00] ADVANCED to minute 340200 (day 236, 236d elapsed) in 9.6s
+[2026-12-29T10:30:10.645604+00:00] ADVANCE 4d from minute 340200 (remaining 3414d)
+[2026-12-29T10:30:19.732727+00:00] ADVANCED to minute 345960 (day 240, 240d elapsed) in 9.1s
+[2026-12-29T10:30:19.898924+00:00] ADVANCE 4d from minute 345960 (remaining 3410d)
+[2026-12-29T10:30:28.902697+00:00] ADVANCED to minute 351720 (day 244, 244d elapsed) in 9.0s
+[2026-12-29T10:30:29.108524+00:00] ADVANCE 4d from minute 351720 (remaining 3406d)
+[2026-12-29T10:30:38.204082+00:00] ADVANCED to minute 357480 (day 248, 248d elapsed) in 9.1s
+[2026-12-29T10:30:38.382959+00:00] ADVANCE 4d from minute 357480 (remaining 3402d)
+[2026-12-29T10:30:46.890140+00:00] ADVANCED to minute 363240 (day 252, 252d elapsed) in 8.5s
+[2026-12-29T10:30:47.074542+00:00] ADVANCE 4d from minute 363240 (remaining 3398d)
+[2026-12-29T10:30:55.923539+00:00] ADVANCED to minute 369000 (day 256, 256d elapsed) in 8.8s
+[2026-12-29T10:30:55.925053+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:31:33.520417+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=2 acked=128 pending 128->0 failed_turns=0 in 37.6s
+[2026-12-29T10:31:33.540915+00:00] ADVANCE 4d from minute 369000 (remaining 3394d)
+[2026-12-29T10:31:42.841452+00:00] ADVANCED to minute 374760 (day 260, 260d elapsed) in 9.3s
+[2026-12-29T10:31:43.003106+00:00] ADVANCE 4d from minute 374760 (remaining 3390d)
+[2026-12-29T10:31:52.220632+00:00] ADVANCED to minute 380520 (day 264, 264d elapsed) in 9.2s
+[2026-12-29T10:31:52.369760+00:00] ADVANCE 4d from minute 380520 (remaining 3386d)
+[2026-12-29T10:32:01.629002+00:00] ADVANCED to minute 386280 (day 268, 268d elapsed) in 9.2s
+[2026-12-29T10:32:01.787056+00:00] ADVANCE 4d from minute 386280 (remaining 3382d)
+[2026-12-29T10:32:12.497670+00:00] ADVANCED to minute 392040 (day 272, 272d elapsed) in 10.7s
+[2026-12-29T10:32:12.743324+00:00] ADVANCE 4d from minute 392040 (remaining 3378d)
+[2026-12-29T10:32:27.269744+00:00] ADVANCED to minute 397800 (day 276, 276d elapsed) in 14.5s
+[2026-12-29T10:32:27.441159+00:00] ADVANCE 4d from minute 397800 (remaining 3374d)
+[2026-12-29T10:32:36.647407+00:00] ADVANCED to minute 403560 (day 280, 280d elapsed) in 9.2s
+[2026-12-29T10:32:36.830898+00:00] ADVANCE 4d from minute 403560 (remaining 3370d)
+[2026-12-29T10:32:46.026628+00:00] ADVANCED to minute 409320 (day 284, 284d elapsed) in 9.2s
+[2026-12-29T10:32:46.287398+00:00] ADVANCE 4d from minute 409320 (remaining 3366d)
+[2026-12-29T10:32:57.352021+00:00] ADVANCED to minute 415080 (day 288, 288d elapsed) in 11.1s
+[2026-12-29T10:32:57.353023+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:33:55.180860+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=2 acked=128 pending 128->0 failed_turns=0 in 57.8s
+[2026-12-29T10:33:55.212569+00:00] ADVANCE 4d from minute 415080 (remaining 3362d)
+[2026-12-29T10:34:04.336006+00:00] ADVANCED to minute 420840 (day 292, 292d elapsed) in 9.1s
+[2026-12-29T10:34:04.500516+00:00] ADVANCE 4d from minute 420840 (remaining 3358d)
+[2026-12-29T10:34:13.359989+00:00] ADVANCED to minute 426600 (day 296, 296d elapsed) in 8.9s
+[2026-12-29T10:34:13.498576+00:00] ADVANCE 4d from minute 426600 (remaining 3354d)
+[2026-12-29T10:34:22.561064+00:00] ADVANCED to minute 432360 (day 300, 300d elapsed) in 9.1s
+[2026-12-29T10:34:22.732565+00:00] ADVANCE 4d from minute 432360 (remaining 3350d)
+[2026-12-29T10:34:32.112342+00:00] ADVANCED to minute 438120 (day 304, 304d elapsed) in 9.4s
+[2026-12-29T10:34:57.775234+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 64->63 failed_turns=0 in 25.7s
+[2026-12-29T10:34:57.789788+00:00] ADVANCE 4d from minute 438120 (remaining 3346d)
+[2026-12-29T10:35:06.804397+00:00] ADVANCED to minute 443880 (day 308, 308d elapsed) in 9.0s
+[2026-12-29T10:35:06.962391+00:00] ADVANCE 4d from minute 443880 (remaining 3342d)
+[2026-12-29T10:35:15.963218+00:00] ADVANCED to minute 449640 (day 312, 312d elapsed) in 9.0s
+[2026-12-29T10:35:16.124152+00:00] ADVANCE 4d from minute 449640 (remaining 3338d)
+[2026-12-29T10:35:25.189803+00:00] ADVANCED to minute 455400 (day 316, 316d elapsed) in 9.1s
+[2026-12-29T10:35:25.370041+00:00] ADVANCE 4d from minute 455400 (remaining 3334d)
+[2026-12-29T10:35:34.512034+00:00] ADVANCED to minute 461160 (day 320, 320d elapsed) in 9.1s
+[2026-12-29T10:35:34.513031+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:36:46.475820+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=2 acked=127 pending 127->0 failed_turns=0 in 72.0s
+[2026-12-29T10:36:46.492826+00:00] ADVANCE 4d from minute 461160 (remaining 3330d)
+[2026-12-29T10:36:55.186085+00:00] ADVANCED to minute 466920 (day 324, 324d elapsed) in 8.7s
+[2026-12-29T10:36:55.330183+00:00] ADVANCE 4d from minute 466920 (remaining 3326d)
+[2026-12-29T10:37:04.603962+00:00] ADVANCED to minute 472680 (day 328, 328d elapsed) in 9.3s
+[2026-12-29T10:37:04.741622+00:00] ADVANCE 4d from minute 472680 (remaining 3322d)
+[2026-12-29T10:37:15.888000+00:00] ADVANCED to minute 478440 (day 332, 332d elapsed) in 11.1s
+[2026-12-29T10:37:16.103708+00:00] ADVANCE 4d from minute 478440 (remaining 3318d)
+[2026-12-29T10:37:27.475578+00:00] ADVANCED to minute 484200 (day 336, 336d elapsed) in 11.4s
+[2026-12-29T10:37:27.607365+00:00] ADVANCE 4d from minute 484200 (remaining 3314d)
+[2026-12-29T10:37:35.568527+00:00] ADVANCED to minute 489960 (day 340, 340d elapsed) in 8.0s
+[2026-12-29T10:37:35.727980+00:00] ADVANCE 4d from minute 489960 (remaining 3310d)
+[2026-12-29T10:37:46.908852+00:00] ADVANCED to minute 495720 (day 344, 344d elapsed) in 11.2s
+[2026-12-29T10:37:47.104453+00:00] ADVANCE 4d from minute 495720 (remaining 3306d)
+[2026-12-29T10:37:59.049673+00:00] ADVANCED to minute 501480 (day 348, 348d elapsed) in 11.9s
+[2026-12-29T10:38:33.913001+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 113->112 failed_turns=0 in 34.9s
+[2026-12-29T10:38:33.942121+00:00] ADVANCE 4d from minute 501480 (remaining 3302d)
+[2026-12-29T10:38:45.086676+00:00] ADVANCED to minute 507240 (day 352, 352d elapsed) in 11.2s
+[2026-12-29T10:38:45.088676+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:39:38.543280+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=2 acked=129 pending 129->0 failed_turns=0 in 53.5s
+[2026-12-29T10:39:38.574417+00:00] ADVANCE 4d from minute 507240 (remaining 3298d)
+[2026-12-29T10:39:51.434886+00:00] ADVANCED to minute 513000 (day 356, 356d elapsed) in 12.9s
+[2026-12-29T10:39:51.682558+00:00] ADVANCE 4d from minute 513000 (remaining 3294d)
+[2026-12-29T10:40:04.956868+00:00] ADVANCED to minute 518760 (day 360, 360d elapsed) in 13.3s
+[2026-12-29T10:40:05.084306+00:00] ADVANCE 4d from minute 518760 (remaining 3290d)
+[2026-12-29T10:40:13.879639+00:00] ADVANCED to minute 524520 (day 364, 364d elapsed) in 8.8s
+[2026-12-29T10:40:14.019518+00:00] ADVANCE 4d from minute 524520 (remaining 3286d)
+[2026-12-29T10:40:22.439219+00:00] ADVANCED to minute 530280 (day 368, 368d elapsed) in 8.4s
+[2026-12-29T10:40:22.601356+00:00] ADVANCE 4d from minute 530280 (remaining 3282d)
+[2026-12-29T10:40:32.020054+00:00] ADVANCED to minute 536040 (day 372, 372d elapsed) in 9.4s
+[2026-12-29T10:40:32.165232+00:00] ADVANCE 4d from minute 536040 (remaining 3278d)
+[2026-12-29T10:40:41.080731+00:00] ADVANCED to minute 541800 (day 376, 376d elapsed) in 8.9s
+[2026-12-29T10:40:41.232208+00:00] ADVANCE 4d from minute 541800 (remaining 3274d)
+[2026-12-29T10:40:51.157184+00:00] ADVANCED to minute 547560 (day 380, 380d elapsed) in 9.9s
+[2026-12-29T10:40:51.329982+00:00] ADVANCE 4d from minute 547560 (remaining 3270d)
+[2026-12-29T10:41:02.895575+00:00] ADVANCED to minute 553320 (day 384, 384d elapsed) in 11.6s
+[2026-12-29T10:41:02.896576+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:42:22.294812+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=2 acked=136 pending 136->0 failed_turns=0 in 79.4s
+[2026-12-29T10:42:22.315557+00:00] ADVANCE 4d from minute 553320 (remaining 3266d)
+[2026-12-29T10:42:31.615184+00:00] ADVANCED to minute 559080 (day 388, 388d elapsed) in 9.3s
+[2026-12-29T10:42:31.766916+00:00] ADVANCE 4d from minute 559080 (remaining 3262d)
+[2026-12-29T10:42:40.856695+00:00] ADVANCED to minute 564840 (day 392, 392d elapsed) in 9.1s
+[2026-12-29T10:42:41.011486+00:00] ADVANCE 4d from minute 564840 (remaining 3258d)
+[2026-12-29T10:42:50.723068+00:00] ADVANCED to minute 570600 (day 396, 396d elapsed) in 9.7s
+[2026-12-29T10:42:50.899024+00:00] ADVANCE 4d from minute 570600 (remaining 3254d)
+[2026-12-29T10:43:00.911398+00:00] ADVANCED to minute 576360 (day 400, 400d elapsed) in 10.0s
+[2026-12-29T10:43:01.079317+00:00] ADVANCE 4d from minute 576360 (remaining 3250d)
+[2026-12-29T10:43:11.026429+00:00] ADVANCED to minute 582120 (day 404, 404d elapsed) in 10.0s
+[2026-12-29T10:43:11.205990+00:00] ADVANCE 4d from minute 582120 (remaining 3246d)
+[2026-12-29T10:43:21.851508+00:00] ADVANCED to minute 587880 (day 408, 408d elapsed) in 10.7s
+[2026-12-29T10:43:22.120559+00:00] ADVANCE 4d from minute 587880 (remaining 3242d)
+[2026-12-29T10:43:32.450900+00:00] ADVANCED to minute 593640 (day 412, 412d elapsed) in 10.3s
+[2026-12-29T10:44:09.838405+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 128->127 failed_turns=0 in 37.4s
+[2026-12-29T10:44:09.859492+00:00] ADVANCE 4d from minute 593640 (remaining 3238d)
+[2026-12-29T10:44:20.492824+00:00] ADVANCED to minute 599400 (day 416, 416d elapsed) in 10.6s
+[2026-12-29T10:44:20.492824+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T10:45:14.595311+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=146 pending 146->0 failed_turns=0 in 54.1s
+[2026-12-29T10:45:14.615961+00:00] ADVANCE 4d from minute 599400 (remaining 3234d)
+[2026-12-29T10:45:26.053558+00:00] ADVANCED to minute 605160 (day 420, 420d elapsed) in 11.4s
+[2026-12-29T10:45:26.211620+00:00] ADVANCE 4d from minute 605160 (remaining 3230d)
+[2026-12-29T10:45:38.161729+00:00] ADVANCED to minute 610920 (day 424, 424d elapsed) in 11.9s
+[2026-12-29T10:46:29.504172+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 39->38 failed_turns=0 in 51.3s
+[2026-12-29T10:46:29.527274+00:00] ADVANCE 4d from minute 610920 (remaining 3226d)
+[2026-12-29T10:46:41.821698+00:00] ADVANCED to minute 616680 (day 428, 428d elapsed) in 12.3s
+[2026-12-29T10:46:42.014070+00:00] ADVANCE 4d from minute 616680 (remaining 3222d)
+[2026-12-29T10:46:54.228729+00:00] ADVANCED to minute 622440 (day 432, 432d elapsed) in 12.2s
+[2026-12-29T10:46:54.431315+00:00] ADVANCE 4d from minute 622440 (remaining 3218d)
+[2026-12-29T10:47:08.088201+00:00] ADVANCED to minute 628200 (day 436, 436d elapsed) in 13.7s
+[2026-12-29T10:47:08.330970+00:00] ADVANCE 4d from minute 628200 (remaining 3214d)
+[2026-12-29T10:47:21.376647+00:00] ADVANCED to minute 633960 (day 440, 440d elapsed) in 13.0s
+[2026-12-29T10:47:21.599898+00:00] ADVANCE 4d from minute 633960 (remaining 3210d)
+[2026-12-29T10:47:33.520217+00:00] ADVANCED to minute 639720 (day 444, 444d elapsed) in 11.9s
+[2026-12-29T10:47:33.738513+00:00] ADVANCE 4d from minute 639720 (remaining 3206d)
+[2026-12-29T10:47:46.027824+00:00] ADVANCED to minute 645480 (day 448, 448d elapsed) in 12.3s
+[2026-12-29T10:47:46.029810+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:05:29.813833+00:00] START run=ai-emergent-2 days=3650 start_minute=360 target_minute=5256360 chunk_days=4 wake_every_days=30
+[2026-12-29T11:05:29.825955+00:00] ADVANCE 4d from minute 645480 (remaining 3202d)
+[2026-12-29T11:05:49.637316+00:00] ADVANCED to minute 651240 (day 452, 452d elapsed) in 19.8s
+[2026-12-29T11:05:49.639313+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:07:42.876213+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=68 pending 68->0 failed_turns=0 in 113.2s
+[2026-12-29T11:07:42.896431+00:00] ADVANCE 4d from minute 651240 (remaining 3198d)
+[2026-12-29T11:07:53.808133+00:00] ADVANCED to minute 657000 (day 456, 456d elapsed) in 10.9s
+[2026-12-29T11:07:53.957470+00:00] ADVANCE 4d from minute 657000 (remaining 3194d)
+[2026-12-29T11:08:04.181384+00:00] ADVANCED to minute 662760 (day 460, 460d elapsed) in 10.2s
+[2026-12-29T11:08:04.336307+00:00] ADVANCE 4d from minute 662760 (remaining 3190d)
+[2026-12-29T11:08:14.739633+00:00] ADVANCED to minute 668520 (day 464, 464d elapsed) in 10.4s
+[2026-12-29T11:08:14.937165+00:00] ADVANCE 4d from minute 668520 (remaining 3186d)
+[2026-12-29T11:08:25.222912+00:00] ADVANCED to minute 674280 (day 468, 468d elapsed) in 10.3s
+[2026-12-29T11:08:25.387671+00:00] ADVANCE 4d from minute 674280 (remaining 3182d)
+[2026-12-29T11:08:35.478725+00:00] ADVANCED to minute 680040 (day 472, 472d elapsed) in 10.1s
+[2026-12-29T11:08:35.660676+00:00] ADVANCE 4d from minute 680040 (remaining 3178d)
+[2026-12-29T11:08:45.859530+00:00] ADVANCED to minute 685800 (day 476, 476d elapsed) in 10.2s
+[2026-12-29T11:08:46.054408+00:00] ADVANCE 4d from minute 685800 (remaining 3174d)
+[2026-12-29T11:08:56.082575+00:00] ADVANCED to minute 691560 (day 480, 480d elapsed) in 10.0s
+[2026-12-29T11:08:56.264779+00:00] ADVANCE 4d from minute 691560 (remaining 3170d)
+[2026-12-29T11:09:06.396719+00:00] ADVANCED to minute 697320 (day 484, 484d elapsed) in 10.1s
+[2026-12-29T11:09:06.398718+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:10:57.469822+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=144 pending 144->0 failed_turns=0 in 111.1s
+[2026-12-29T11:10:57.492889+00:00] ADVANCE 4d from minute 697320 (remaining 3166d)
+[2026-12-29T11:11:07.527684+00:00] ADVANCED to minute 703080 (day 488, 488d elapsed) in 10.0s
+[2026-12-29T11:11:07.675745+00:00] ADVANCE 4d from minute 703080 (remaining 3162d)
+[2026-12-29T11:11:17.678799+00:00] ADVANCED to minute 708840 (day 492, 492d elapsed) in 10.0s
+[2026-12-29T11:11:17.850951+00:00] ADVANCE 4d from minute 708840 (remaining 3158d)
+[2026-12-29T11:11:27.737147+00:00] ADVANCED to minute 714600 (day 496, 496d elapsed) in 9.9s
+[2026-12-29T11:11:27.892577+00:00] ADVANCE 4d from minute 714600 (remaining 3154d)
+[2026-12-29T11:11:38.151236+00:00] ADVANCED to minute 720360 (day 500, 500d elapsed) in 10.3s
+[2026-12-29T11:11:38.307936+00:00] ADVANCE 4d from minute 720360 (remaining 3150d)
+[2026-12-29T11:11:48.412890+00:00] ADVANCED to minute 726120 (day 504, 504d elapsed) in 10.1s
+[2026-12-29T11:11:48.568610+00:00] ADVANCE 4d from minute 726120 (remaining 3146d)
+[2026-12-29T11:11:58.874184+00:00] ADVANCED to minute 731880 (day 508, 508d elapsed) in 10.3s
+[2026-12-29T11:11:59.078079+00:00] ADVANCE 4d from minute 731880 (remaining 3142d)
+[2026-12-29T11:12:09.286220+00:00] ADVANCED to minute 737640 (day 512, 512d elapsed) in 10.2s
+[2026-12-29T11:12:09.456740+00:00] ADVANCE 4d from minute 737640 (remaining 3138d)
+[2026-12-29T11:12:19.508874+00:00] ADVANCED to minute 743400 (day 516, 516d elapsed) in 10.1s
+[2026-12-29T11:12:19.510880+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:14:00.457164+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=144 pending 144->0 failed_turns=0 in 100.9s
+[2026-12-29T11:14:00.484871+00:00] ADVANCE 4d from minute 743400 (remaining 3134d)
+[2026-12-29T11:14:10.684640+00:00] ADVANCED to minute 749160 (day 520, 520d elapsed) in 10.2s
+[2026-12-29T11:14:10.827320+00:00] ADVANCE 4d from minute 749160 (remaining 3130d)
+[2026-12-29T11:14:21.129905+00:00] ADVANCED to minute 754920 (day 524, 524d elapsed) in 10.3s
+[2026-12-29T11:14:21.281344+00:00] ADVANCE 4d from minute 754920 (remaining 3126d)
+[2026-12-29T11:14:31.301401+00:00] ADVANCED to minute 760680 (day 528, 528d elapsed) in 10.0s
+[2026-12-29T11:14:31.474536+00:00] ADVANCE 4d from minute 760680 (remaining 3122d)
+[2026-12-29T11:14:41.299927+00:00] ADVANCED to minute 766440 (day 532, 532d elapsed) in 9.8s
+[2026-12-29T11:14:41.467624+00:00] ADVANCE 4d from minute 766440 (remaining 3118d)
+[2026-12-29T11:14:51.704796+00:00] ADVANCED to minute 772200 (day 536, 536d elapsed) in 10.2s
+[2026-12-29T11:14:51.887662+00:00] ADVANCE 4d from minute 772200 (remaining 3114d)
+[2026-12-29T11:15:02.168783+00:00] ADVANCED to minute 777960 (day 540, 540d elapsed) in 10.3s
+[2026-12-29T11:15:02.343605+00:00] ADVANCE 4d from minute 777960 (remaining 3110d)
+[2026-12-29T11:15:12.584627+00:00] ADVANCED to minute 783720 (day 544, 544d elapsed) in 10.2s
+[2026-12-29T11:15:12.756995+00:00] ADVANCE 4d from minute 783720 (remaining 3106d)
+[2026-12-29T11:15:23.260062+00:00] ADVANCED to minute 789480 (day 548, 548d elapsed) in 10.5s
+[2026-12-29T11:15:23.262062+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:17:25.343435+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=144 pending 144->0 failed_turns=0 in 122.1s
+[2026-12-29T11:17:25.366501+00:00] ADVANCE 4d from minute 789480 (remaining 3102d)
+[2026-12-29T11:17:36.968864+00:00] ADVANCED to minute 795240 (day 552, 552d elapsed) in 11.6s
+[2026-12-29T11:17:37.168248+00:00] ADVANCE 4d from minute 795240 (remaining 3098d)
+[2026-12-29T11:17:49.607964+00:00] ADVANCED to minute 801000 (day 556, 556d elapsed) in 12.4s
+[2026-12-29T11:17:49.806657+00:00] ADVANCE 4d from minute 801000 (remaining 3094d)
+[2026-12-29T11:18:03.608336+00:00] ADVANCED to minute 806760 (day 560, 560d elapsed) in 13.8s
+[2026-12-29T11:18:03.821210+00:00] ADVANCE 4d from minute 806760 (remaining 3090d)
+[2026-12-29T11:18:16.106550+00:00] ADVANCED to minute 812520 (day 564, 564d elapsed) in 12.3s
+[2026-12-29T11:18:16.255032+00:00] ADVANCE 4d from minute 812520 (remaining 3086d)
+[2026-12-29T11:18:26.280965+00:00] ADVANCED to minute 818280 (day 568, 568d elapsed) in 10.0s
+[2026-12-29T11:18:26.431458+00:00] ADVANCE 4d from minute 818280 (remaining 3082d)
+[2026-12-29T11:18:36.532969+00:00] ADVANCED to minute 824040 (day 572, 572d elapsed) in 10.1s
+[2026-12-29T11:18:36.706852+00:00] ADVANCE 4d from minute 824040 (remaining 3078d)
+[2026-12-29T11:18:46.439391+00:00] ADVANCED to minute 829800 (day 576, 576d elapsed) in 9.7s
+[2026-12-29T11:19:37.558447+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 126->125 failed_turns=0 in 51.1s
+[2026-12-29T11:19:37.607644+00:00] ADVANCE 4d from minute 829800 (remaining 3074d)
+[2026-12-29T11:19:51.952215+00:00] ADVANCED to minute 835560 (day 580, 580d elapsed) in 14.3s
+[2026-12-29T11:19:51.953209+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:20:57.535686+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=143 pending 143->0 failed_turns=0 in 65.6s
+[2026-12-29T11:20:57.566338+00:00] ADVANCE 4d from minute 835560 (remaining 3070d)
+[2026-12-29T11:21:11.790074+00:00] ADVANCED to minute 841320 (day 584, 584d elapsed) in 14.2s
+[2026-12-29T11:21:11.967978+00:00] ADVANCE 4d from minute 841320 (remaining 3066d)
+[2026-12-29T11:21:24.954310+00:00] ADVANCED to minute 847080 (day 588, 588d elapsed) in 13.0s
+[2026-12-29T11:21:25.141792+00:00] ADVANCE 4d from minute 847080 (remaining 3062d)
+[2026-12-29T11:21:38.534830+00:00] ADVANCED to minute 852840 (day 592, 592d elapsed) in 13.4s
+[2026-12-29T11:21:38.783838+00:00] ADVANCE 4d from minute 852840 (remaining 3058d)
+[2026-12-29T11:21:53.081116+00:00] ADVANCED to minute 858600 (day 596, 596d elapsed) in 14.3s
+[2026-12-29T11:21:53.280826+00:00] ADVANCE 4d from minute 858600 (remaining 3054d)
+[2026-12-29T11:22:08.266992+00:00] ADVANCED to minute 864360 (day 600, 600d elapsed) in 15.0s
+[2026-12-29T11:22:08.495378+00:00] ADVANCE 4d from minute 864360 (remaining 3050d)
+[2026-12-29T11:22:22.210740+00:00] ADVANCED to minute 870120 (day 604, 604d elapsed) in 13.7s
+[2026-12-29T11:22:22.455397+00:00] ADVANCE 4d from minute 870120 (remaining 3046d)
+[2026-12-29T11:22:37.447907+00:00] ADVANCED to minute 875880 (day 608, 608d elapsed) in 15.0s
+[2026-12-29T11:22:37.693983+00:00] ADVANCE 4d from minute 875880 (remaining 3042d)
+[2026-12-29T11:22:53.169362+00:00] ADVANCED to minute 881640 (day 612, 612d elapsed) in 15.5s
+[2026-12-29T11:22:53.170364+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:25:00.146807+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=144 pending 144->0 failed_turns=0 in 127.0s
+[2026-12-29T11:25:00.173452+00:00] ADVANCE 4d from minute 881640 (remaining 3038d)
+[2026-12-29T11:25:10.999236+00:00] ADVANCED to minute 887400 (day 616, 616d elapsed) in 10.8s
+[2026-12-29T11:25:11.164777+00:00] ADVANCE 4d from minute 887400 (remaining 3034d)
+[2026-12-29T11:25:22.335017+00:00] ADVANCED to minute 893160 (day 620, 620d elapsed) in 11.2s
+[2026-12-29T11:25:22.505717+00:00] ADVANCE 4d from minute 893160 (remaining 3030d)
+[2026-12-29T11:25:33.563641+00:00] ADVANCED to minute 898920 (day 624, 624d elapsed) in 11.0s
+[2026-12-29T11:25:33.712659+00:00] ADVANCE 4d from minute 898920 (remaining 3026d)
+[2026-12-29T11:25:45.277679+00:00] ADVANCED to minute 904680 (day 628, 628d elapsed) in 11.6s
+[2026-12-29T11:25:45.449514+00:00] ADVANCE 4d from minute 904680 (remaining 3022d)
+[2026-12-29T11:25:59.775355+00:00] ADVANCED to minute 910440 (day 632, 632d elapsed) in 14.3s
+[2026-12-29T11:26:00.093518+00:00] ADVANCE 4d from minute 910440 (remaining 3018d)
+[2026-12-29T11:26:18.236637+00:00] ADVANCED to minute 916200 (day 636, 636d elapsed) in 18.1s
+[2026-12-29T11:26:18.444881+00:00] ADVANCE 4d from minute 916200 (remaining 3014d)
+[2026-12-29T11:26:31.602597+00:00] ADVANCED to minute 921960 (day 640, 640d elapsed) in 13.2s
+[2026-12-29T11:26:31.824951+00:00] ADVANCE 4d from minute 921960 (remaining 3010d)
+[2026-12-29T11:26:46.030776+00:00] ADVANCED to minute 927720 (day 644, 644d elapsed) in 14.2s
+[2026-12-29T11:26:46.032778+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:28:49.463188+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=144 pending 144->0 failed_turns=0 in 123.4s
+[2026-12-29T11:28:49.484431+00:00] ADVANCE 4d from minute 927720 (remaining 3006d)
+[2026-12-29T11:28:59.573384+00:00] ADVANCED to minute 933480 (day 648, 648d elapsed) in 10.1s
+[2026-12-29T11:28:59.710323+00:00] ADVANCE 4d from minute 933480 (remaining 3002d)
+[2026-12-29T11:29:10.044324+00:00] ADVANCED to minute 939240 (day 652, 652d elapsed) in 10.3s
+[2026-12-29T11:29:10.185110+00:00] ADVANCE 4d from minute 939240 (remaining 2998d)
+[2026-12-29T11:29:19.495096+00:00] ADVANCED to minute 945000 (day 656, 656d elapsed) in 9.3s
+[2026-12-29T11:29:19.646595+00:00] ADVANCE 4d from minute 945000 (remaining 2994d)
+[2026-12-29T11:29:30.053876+00:00] ADVANCED to minute 950760 (day 660, 660d elapsed) in 10.4s
+[2026-12-29T11:29:30.218310+00:00] ADVANCE 4d from minute 950760 (remaining 2990d)
+[2026-12-29T11:29:40.577448+00:00] ADVANCED to minute 956520 (day 664, 664d elapsed) in 10.4s
+[2026-12-29T11:29:40.719158+00:00] ADVANCE 4d from minute 956520 (remaining 2986d)
+[2026-12-29T11:29:52.665236+00:00] ADVANCED to minute 962280 (day 668, 668d elapsed) in 12.0s
+[2026-12-29T11:29:52.859868+00:00] ADVANCE 4d from minute 962280 (remaining 2982d)
+[2026-12-29T11:30:07.233755+00:00] ADVANCED to minute 968040 (day 672, 672d elapsed) in 14.4s
+[2026-12-29T11:30:07.414000+00:00] ADVANCE 4d from minute 968040 (remaining 2978d)
+[2026-12-29T11:30:20.036460+00:00] ADVANCED to minute 973800 (day 676, 676d elapsed) in 12.6s
+[2026-12-29T11:30:20.037451+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:32:36.842361+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=144 pending 144->0 failed_turns=0 in 136.8s
+[2026-12-29T11:32:36.868339+00:00] ADVANCE 4d from minute 973800 (remaining 2974d)
+[2026-12-29T11:32:47.488862+00:00] ADVANCED to minute 979560 (day 680, 680d elapsed) in 10.6s
+[2026-12-29T11:32:47.641386+00:00] ADVANCE 4d from minute 979560 (remaining 2970d)
+[2026-12-29T11:32:58.920841+00:00] ADVANCED to minute 985320 (day 684, 684d elapsed) in 11.3s
+[2026-12-29T11:32:59.073124+00:00] ADVANCE 4d from minute 985320 (remaining 2966d)
+[2026-12-29T11:33:12.186381+00:00] ADVANCED to minute 991080 (day 688, 688d elapsed) in 13.1s
+[2026-12-29T11:33:12.482572+00:00] ADVANCE 4d from minute 991080 (remaining 2962d)
+[2026-12-29T11:33:25.098772+00:00] ADVANCED to minute 996840 (day 692, 692d elapsed) in 12.6s
+[2026-12-29T11:33:25.367349+00:00] ADVANCE 4d from minute 996840 (remaining 2958d)
+[2026-12-29T11:37:45.694513+00:00] START run=ai-emergent-2 days=3650 start_minute=360 target_minute=5256360 chunk_days=4 wake_every_days=30
+[2026-12-29T11:37:45.701065+00:00] ADVANCE 4d from minute 996840 (remaining 2958d)
+[2026-12-29T11:38:05.656765+00:00] ADVANCED to minute 1002600 (day 696, 696d elapsed) in 20.0s
+[2026-12-29T11:38:05.922879+00:00] ADVANCE 4d from minute 1002600 (remaining 2954d)
+[2026-12-29T11:38:21.160500+00:00] ADVANCED to minute 1008360 (day 700, 700d elapsed) in 15.2s
+[2026-12-29T11:38:21.388160+00:00] ADVANCE 4d from minute 1008360 (remaining 2950d)
+[2026-12-29T11:38:34.151841+00:00] ADVANCED to minute 1014120 (day 704, 704d elapsed) in 12.8s
+[2026-12-29T11:38:34.363147+00:00] ADVANCE 4d from minute 1014120 (remaining 2946d)
+[2026-12-29T11:38:46.682636+00:00] ADVANCED to minute 1019880 (day 708, 708d elapsed) in 12.3s
+[2026-12-29T11:38:46.683649+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:41:15.220087+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=144 pending 144->0 failed_turns=0 in 148.5s
+[2026-12-29T11:41:15.250885+00:00] ADVANCE 4d from minute 1019880 (remaining 2942d)
+[2026-12-29T11:41:27.790783+00:00] ADVANCED to minute 1025640 (day 712, 712d elapsed) in 12.5s
+[2026-12-29T11:41:27.976710+00:00] ADVANCE 4d from minute 1025640 (remaining 2938d)
+[2026-12-29T11:41:41.208429+00:00] ADVANCED to minute 1031400 (day 716, 716d elapsed) in 13.2s
+[2026-12-29T11:41:41.410633+00:00] ADVANCE 4d from minute 1031400 (remaining 2934d)
+[2026-12-29T11:41:54.341594+00:00] ADVANCED to minute 1037160 (day 720, 720d elapsed) in 12.9s
+[2026-12-29T11:41:54.541314+00:00] ADVANCE 4d from minute 1037160 (remaining 2930d)
+[2026-12-29T11:42:07.964957+00:00] ADVANCED to minute 1042920 (day 724, 724d elapsed) in 13.4s
+[2026-12-29T11:42:08.189926+00:00] ADVANCE 4d from minute 1042920 (remaining 2926d)
+[2026-12-29T11:42:21.274160+00:00] ADVANCED to minute 1048680 (day 728, 728d elapsed) in 13.1s
+[2026-12-29T11:42:21.468637+00:00] ADVANCE 4d from minute 1048680 (remaining 2922d)
+[2026-12-29T11:42:34.029311+00:00] ADVANCED to minute 1054440 (day 732, 732d elapsed) in 12.6s
+[2026-12-29T11:42:34.276705+00:00] ADVANCE 4d from minute 1054440 (remaining 2918d)
+[2026-12-29T11:42:46.857577+00:00] ADVANCED to minute 1060200 (day 736, 736d elapsed) in 12.6s
+[2026-12-29T11:42:47.097572+00:00] ADVANCE 4d from minute 1060200 (remaining 2914d)
+[2026-12-29T11:43:00.455640+00:00] ADVANCED to minute 1065960 (day 740, 740d elapsed) in 13.4s
+[2026-12-29T11:43:00.457640+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:44:51.974889+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=144 pending 144->0 failed_turns=0 in 111.5s
+[2026-12-29T11:44:51.987559+00:00] ADVANCE 4d from minute 1065960 (remaining 2910d)
+[2026-12-29T11:45:11.299052+00:00] ADVANCED to minute 1071720 (day 744, 744d elapsed) in 19.3s
+[2026-12-29T11:45:11.538862+00:00] ADVANCE 4d from minute 1071720 (remaining 2906d)
+[2026-12-29T11:45:29.553029+00:00] ADVANCED to minute 1077480 (day 748, 748d elapsed) in 18.0s
+[2026-12-29T11:45:29.894177+00:00] ADVANCE 4d from minute 1077480 (remaining 2902d)
+[2026-12-29T11:45:46.302293+00:00] ADVANCED to minute 1083240 (day 752, 752d elapsed) in 16.4s
+[2026-12-29T11:45:46.559574+00:00] ADVANCE 4d from minute 1083240 (remaining 2898d)
+[2026-12-29T11:46:03.731098+00:00] ADVANCED to minute 1089000 (day 756, 756d elapsed) in 17.2s
+[2026-12-29T11:46:04.059326+00:00] ADVANCE 4d from minute 1089000 (remaining 2894d)
+[2026-12-29T11:46:20.657530+00:00] ADVANCED to minute 1094760 (day 760, 760d elapsed) in 16.6s
+[2026-12-29T11:46:20.931519+00:00] ADVANCE 4d from minute 1094760 (remaining 2890d)
+[2026-12-29T11:46:37.448189+00:00] ADVANCED to minute 1100520 (day 764, 764d elapsed) in 16.5s
+[2026-12-29T11:46:37.732556+00:00] ADVANCE 4d from minute 1100520 (remaining 2886d)
+[2026-12-29T11:46:55.621646+00:00] ADVANCED to minute 1106280 (day 768, 768d elapsed) in 17.9s
+[2026-12-29T11:46:56.012092+00:00] ADVANCE 4d from minute 1106280 (remaining 2882d)
+[2026-12-29T11:47:21.989271+00:00] ADVANCED to minute 1112040 (day 772, 772d elapsed) in 26.0s
+[2026-12-29T11:47:21.992821+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:50:18.442235+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=144 pending 144->0 failed_turns=0 in 176.4s
+[2026-12-29T11:50:18.487455+00:00] ADVANCE 4d from minute 1112040 (remaining 2878d)
+[2026-12-29T11:50:29.744939+00:00] ADVANCED to minute 1117800 (day 776, 776d elapsed) in 11.3s
+[2026-12-29T11:51:16.366870+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 19->18 failed_turns=0 in 46.6s
+[2026-12-29T11:51:16.392552+00:00] ADVANCE 4d from minute 1117800 (remaining 2874d)
+[2026-12-29T11:51:29.314232+00:00] ADVANCED to minute 1123560 (day 780, 780d elapsed) in 12.9s
+[2026-12-29T11:51:29.493579+00:00] ADVANCE 4d from minute 1123560 (remaining 2870d)
+[2026-12-29T11:51:42.772317+00:00] ADVANCED to minute 1129320 (day 784, 784d elapsed) in 13.3s
+[2026-12-29T11:51:42.960884+00:00] ADVANCE 4d from minute 1129320 (remaining 2866d)
+[2026-12-29T11:51:55.957578+00:00] ADVANCED to minute 1135080 (day 788, 788d elapsed) in 13.0s
+[2026-12-29T11:51:56.150318+00:00] ADVANCE 4d from minute 1135080 (remaining 2862d)
+[2026-12-29T11:52:09.181696+00:00] ADVANCED to minute 1140840 (day 792, 792d elapsed) in 13.0s
+[2026-12-29T11:52:09.369180+00:00] ADVANCE 4d from minute 1140840 (remaining 2858d)
+[2026-12-29T11:52:22.765652+00:00] ADVANCED to minute 1146600 (day 796, 796d elapsed) in 13.4s
+[2026-12-29T11:52:23.348191+00:00] ADVANCE 4d from minute 1146600 (remaining 2854d)
+[2026-12-29T11:52:42.611979+00:00] ADVANCED to minute 1152360 (day 800, 800d elapsed) in 19.2s
+[2026-12-29T11:52:42.906184+00:00] ADVANCE 4d from minute 1152360 (remaining 2850d)
+[2026-12-29T11:53:00.214738+00:00] ADVANCED to minute 1158120 (day 804, 804d elapsed) in 17.3s
+[2026-12-29T11:53:00.216728+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:55:15.118481+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=137 pending 137->0 failed_turns=0 in 134.9s
+[2026-12-29T11:55:15.161388+00:00] ADVANCE 4d from minute 1158120 (remaining 2846d)
+[2026-12-29T11:55:29.935906+00:00] ADVANCED to minute 1163880 (day 808, 808d elapsed) in 14.8s
+[2026-12-29T11:55:30.142826+00:00] ADVANCE 4d from minute 1163880 (remaining 2842d)
+[2026-12-29T11:55:45.408392+00:00] ADVANCED to minute 1169640 (day 812, 812d elapsed) in 15.3s
+[2026-12-29T11:55:45.618889+00:00] ADVANCE 4d from minute 1169640 (remaining 2838d)
+[2026-12-29T11:56:02.186756+00:00] ADVANCED to minute 1175400 (day 816, 816d elapsed) in 16.6s
+[2026-12-29T11:56:02.610672+00:00] ADVANCE 4d from minute 1175400 (remaining 2834d)
+[2026-12-29T11:56:17.332204+00:00] ADVANCED to minute 1181160 (day 820, 820d elapsed) in 14.7s
+[2026-12-29T11:56:17.549494+00:00] ADVANCE 4d from minute 1181160 (remaining 2830d)
+[2026-12-29T11:56:34.887993+00:00] ADVANCED to minute 1186920 (day 824, 824d elapsed) in 17.3s
+[2026-12-29T11:56:35.131579+00:00] ADVANCE 4d from minute 1186920 (remaining 2826d)
+[2026-12-29T11:56:57.731489+00:00] ADVANCED to minute 1192680 (day 828, 828d elapsed) in 22.6s
+[2026-12-29T11:56:58.148089+00:00] ADVANCE 4d from minute 1192680 (remaining 2822d)
+[2026-12-29T11:57:20.580872+00:00] ADVANCED to minute 1198440 (day 832, 832d elapsed) in 22.4s
+[2026-12-29T11:57:20.997267+00:00] ADVANCE 4d from minute 1198440 (remaining 2818d)
+[2026-12-29T11:57:37.183118+00:00] ADVANCED to minute 1204200 (day 836, 836d elapsed) in 16.2s
+[2026-12-29T11:57:37.185107+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T11:59:18.830710+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 101.6s
+[2026-12-29T11:59:18.854776+00:00] ADVANCE 4d from minute 1204200 (remaining 2814d)
+[2026-12-29T11:59:29.917425+00:00] ADVANCED to minute 1209960 (day 840, 840d elapsed) in 11.1s
+[2026-12-29T11:59:30.085359+00:00] ADVANCE 4d from minute 1209960 (remaining 2810d)
+[2026-12-29T11:59:41.290222+00:00] ADVANCED to minute 1215720 (day 844, 844d elapsed) in 11.2s
+[2026-12-29T11:59:41.436728+00:00] ADVANCE 4d from minute 1215720 (remaining 2806d)
+[2026-12-29T11:59:51.697143+00:00] ADVANCED to minute 1221480 (day 848, 848d elapsed) in 10.3s
+[2026-12-29T11:59:51.868314+00:00] ADVANCE 4d from minute 1221480 (remaining 2802d)
+[2026-12-29T12:00:03.016873+00:00] ADVANCED to minute 1227240 (day 852, 852d elapsed) in 11.1s
+[2026-12-29T12:00:03.225046+00:00] ADVANCE 4d from minute 1227240 (remaining 2798d)
+[2026-12-29T12:00:14.334632+00:00] ADVANCED to minute 1233000 (day 856, 856d elapsed) in 11.1s
+[2026-12-29T12:00:14.502535+00:00] ADVANCE 4d from minute 1233000 (remaining 2794d)
+[2026-12-29T12:00:25.841426+00:00] ADVANCED to minute 1238760 (day 860, 860d elapsed) in 11.3s
+[2026-12-29T12:00:26.057686+00:00] ADVANCE 4d from minute 1238760 (remaining 2790d)
+[2026-12-29T12:00:38.337043+00:00] ADVANCED to minute 1244520 (day 864, 864d elapsed) in 12.3s
+[2026-12-29T12:00:38.567701+00:00] ADVANCE 4d from minute 1244520 (remaining 2786d)
+[2026-12-29T12:00:51.518701+00:00] ADVANCED to minute 1250280 (day 868, 868d elapsed) in 13.0s
+[2026-12-29T12:00:51.519699+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:03:18.979867+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 147.5s
+[2026-12-29T12:03:19.019176+00:00] ADVANCE 4d from minute 1250280 (remaining 2782d)
+[2026-12-29T12:03:31.055376+00:00] ADVANCED to minute 1256040 (day 872, 872d elapsed) in 12.0s
+[2026-12-29T12:03:31.223389+00:00] ADVANCE 4d from minute 1256040 (remaining 2778d)
+[2026-12-29T12:03:44.359295+00:00] ADVANCED to minute 1261800 (day 876, 876d elapsed) in 13.1s
+[2026-12-29T12:03:44.535496+00:00] ADVANCE 4d from minute 1261800 (remaining 2774d)
+[2026-12-29T12:03:57.935671+00:00] ADVANCED to minute 1267560 (day 880, 880d elapsed) in 13.4s
+[2026-12-29T12:03:58.119840+00:00] ADVANCE 4d from minute 1267560 (remaining 2770d)
+[2026-12-29T12:04:11.936632+00:00] ADVANCED to minute 1273320 (day 884, 884d elapsed) in 13.8s
+[2026-12-29T12:04:12.141673+00:00] ADVANCE 4d from minute 1273320 (remaining 2766d)
+[2026-12-29T12:04:25.770461+00:00] ADVANCED to minute 1279080 (day 888, 888d elapsed) in 13.6s
+[2026-12-29T12:04:25.961250+00:00] ADVANCE 4d from minute 1279080 (remaining 2762d)
+[2026-12-29T12:04:38.911312+00:00] ADVANCED to minute 1284840 (day 892, 892d elapsed) in 12.9s
+[2026-12-29T12:04:39.088248+00:00] ADVANCE 4d from minute 1284840 (remaining 2758d)
+[2026-12-29T12:04:52.197929+00:00] ADVANCED to minute 1290600 (day 896, 896d elapsed) in 13.1s
+[2026-12-29T12:04:52.414607+00:00] ADVANCE 4d from minute 1290600 (remaining 2754d)
+[2026-12-29T12:05:05.622098+00:00] ADVANCED to minute 1296360 (day 900, 900d elapsed) in 13.2s
+[2026-12-29T12:05:05.623090+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:07:45.069029+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 159.4s
+[2026-12-29T12:07:45.093134+00:00] ADVANCE 4d from minute 1296360 (remaining 2750d)
+[2026-12-29T12:07:56.664767+00:00] ADVANCED to minute 1302120 (day 904, 904d elapsed) in 11.6s
+[2026-12-29T12:07:56.832330+00:00] ADVANCE 4d from minute 1302120 (remaining 2746d)
+[2026-12-29T12:08:08.085537+00:00] ADVANCED to minute 1307880 (day 908, 908d elapsed) in 11.3s
+[2026-12-29T12:08:08.249609+00:00] ADVANCE 4d from minute 1307880 (remaining 2742d)
+[2026-12-29T12:08:19.930847+00:00] ADVANCED to minute 1313640 (day 912, 912d elapsed) in 11.7s
+[2026-12-29T12:08:20.172309+00:00] ADVANCE 4d from minute 1313640 (remaining 2738d)
+[2026-12-29T12:08:31.425909+00:00] ADVANCED to minute 1319400 (day 916, 916d elapsed) in 11.2s
+[2026-12-29T12:08:31.605329+00:00] ADVANCE 4d from minute 1319400 (remaining 2734d)
+[2026-12-29T12:08:43.093373+00:00] ADVANCED to minute 1325160 (day 920, 920d elapsed) in 11.5s
+[2026-12-29T12:08:43.267152+00:00] ADVANCE 4d from minute 1325160 (remaining 2730d)
+[2026-12-29T12:08:54.776312+00:00] ADVANCED to minute 1330920 (day 924, 924d elapsed) in 11.5s
+[2026-12-29T12:08:54.963721+00:00] ADVANCE 4d from minute 1330920 (remaining 2726d)
+[2026-12-29T12:09:06.371953+00:00] ADVANCED to minute 1336680 (day 928, 928d elapsed) in 11.4s
+[2026-12-29T12:09:06.552810+00:00] ADVANCE 4d from minute 1336680 (remaining 2722d)
+[2026-12-29T12:09:18.559749+00:00] ADVANCED to minute 1342440 (day 932, 932d elapsed) in 12.0s
+[2026-12-29T12:09:18.561750+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:11:10.235626+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 111.7s
+[2026-12-29T12:11:10.264289+00:00] ADVANCE 4d from minute 1342440 (remaining 2718d)
+[2026-12-29T12:11:22.191883+00:00] ADVANCED to minute 1348200 (day 936, 936d elapsed) in 11.9s
+[2026-12-29T12:11:22.336348+00:00] ADVANCE 4d from minute 1348200 (remaining 2714d)
+[2026-12-29T12:11:34.250464+00:00] ADVANCED to minute 1353960 (day 940, 940d elapsed) in 11.9s
+[2026-12-29T12:11:34.387490+00:00] ADVANCE 4d from minute 1353960 (remaining 2710d)
+[2026-12-29T12:11:45.596048+00:00] ADVANCED to minute 1359720 (day 944, 944d elapsed) in 11.2s
+[2026-12-29T12:11:45.755173+00:00] ADVANCE 4d from minute 1359720 (remaining 2706d)
+[2026-12-29T12:11:56.846652+00:00] ADVANCED to minute 1365480 (day 948, 948d elapsed) in 11.1s
+[2026-12-29T12:11:57.036484+00:00] ADVANCE 4d from minute 1365480 (remaining 2702d)
+[2026-12-29T12:12:11.836695+00:00] ADVANCED to minute 1371240 (day 952, 952d elapsed) in 14.8s
+[2026-12-29T12:12:12.055454+00:00] ADVANCE 4d from minute 1371240 (remaining 2698d)
+[2026-12-29T12:12:26.068353+00:00] ADVANCED to minute 1377000 (day 956, 956d elapsed) in 14.0s
+[2026-12-29T12:12:26.273580+00:00] ADVANCE 4d from minute 1377000 (remaining 2694d)
+[2026-12-29T12:12:40.085575+00:00] ADVANCED to minute 1382760 (day 960, 960d elapsed) in 13.8s
+[2026-12-29T12:12:40.265056+00:00] ADVANCE 4d from minute 1382760 (remaining 2690d)
+[2026-12-29T12:12:53.755807+00:00] ADVANCED to minute 1388520 (day 964, 964d elapsed) in 13.5s
+[2026-12-29T12:12:53.756812+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:14:49.995097+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 116.2s
+[2026-12-29T12:14:50.029662+00:00] ADVANCE 4d from minute 1388520 (remaining 2686d)
+[2026-12-29T12:15:07.200473+00:00] ADVANCED to minute 1394280 (day 968, 968d elapsed) in 17.2s
+[2026-12-29T12:15:07.472680+00:00] ADVANCE 4d from minute 1394280 (remaining 2682d)
+[2026-12-29T12:15:25.136292+00:00] ADVANCED to minute 1400040 (day 972, 972d elapsed) in 17.7s
+[2026-12-29T12:15:25.442798+00:00] ADVANCE 4d from minute 1400040 (remaining 2678d)
+[2026-12-29T12:15:43.568594+00:00] ADVANCED to minute 1405800 (day 976, 976d elapsed) in 18.1s
+[2026-12-29T12:15:43.799102+00:00] ADVANCE 4d from minute 1405800 (remaining 2674d)
+[2026-12-29T12:16:00.728688+00:00] ADVANCED to minute 1411560 (day 980, 980d elapsed) in 16.9s
+[2026-12-29T12:16:00.983580+00:00] ADVANCE 4d from minute 1411560 (remaining 2670d)
+[2026-12-29T12:16:17.806546+00:00] ADVANCED to minute 1417320 (day 984, 984d elapsed) in 16.8s
+[2026-12-29T12:16:18.068796+00:00] ADVANCE 4d from minute 1417320 (remaining 2666d)
+[2026-12-29T12:16:35.494418+00:00] ADVANCED to minute 1423080 (day 988, 988d elapsed) in 17.4s
+[2026-12-29T12:16:35.748266+00:00] ADVANCE 4d from minute 1423080 (remaining 2662d)
+[2026-12-29T12:16:52.870898+00:00] ADVANCED to minute 1428840 (day 992, 992d elapsed) in 17.1s
+[2026-12-29T12:16:53.117475+00:00] ADVANCE 4d from minute 1428840 (remaining 2658d)
+[2026-12-29T12:17:09.455704+00:00] ADVANCED to minute 1434600 (day 996, 996d elapsed) in 16.3s
+[2026-12-29T12:17:09.456715+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:18:45.856477+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 96.4s
+[2026-12-29T12:18:45.907401+00:00] ADVANCE 4d from minute 1434600 (remaining 2654d)
+[2026-12-29T12:19:02.555150+00:00] ADVANCED to minute 1440360 (day 1000, 1000d elapsed) in 16.7s
+[2026-12-29T12:19:02.768520+00:00] ADVANCE 4d from minute 1440360 (remaining 2650d)
+[2026-12-29T12:19:19.306192+00:00] ADVANCED to minute 1446120 (day 1004, 1004d elapsed) in 16.5s
+[2026-12-29T12:19:19.527141+00:00] ADVANCE 4d from minute 1446120 (remaining 2646d)
+[2026-12-29T12:19:35.563832+00:00] ADVANCED to minute 1451880 (day 1008, 1008d elapsed) in 16.0s
+[2026-12-29T12:19:35.836383+00:00] ADVANCE 4d from minute 1451880 (remaining 2642d)
+[2026-12-29T12:19:51.743374+00:00] ADVANCED to minute 1457640 (day 1012, 1012d elapsed) in 15.9s
+[2026-12-29T12:19:51.959776+00:00] ADVANCE 4d from minute 1457640 (remaining 2638d)
+[2026-12-29T12:20:08.005995+00:00] ADVANCED to minute 1463400 (day 1016, 1016d elapsed) in 16.0s
+[2026-12-29T12:20:08.258645+00:00] ADVANCE 4d from minute 1463400 (remaining 2634d)
+[2026-12-29T12:20:25.348475+00:00] ADVANCED to minute 1469160 (day 1020, 1020d elapsed) in 17.1s
+[2026-12-29T12:20:25.603221+00:00] ADVANCE 4d from minute 1469160 (remaining 2630d)
+[2026-12-29T12:20:42.373908+00:00] ADVANCED to minute 1474920 (day 1024, 1024d elapsed) in 16.8s
+[2026-12-29T12:20:42.648168+00:00] ADVANCE 4d from minute 1474920 (remaining 2626d)
+[2026-12-29T12:20:59.058177+00:00] ADVANCED to minute 1480680 (day 1028, 1028d elapsed) in 16.4s
+[2026-12-29T12:20:59.059713+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:22:45.677000+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 106.6s
+[2026-12-29T12:22:45.709164+00:00] ADVANCE 4d from minute 1480680 (remaining 2622d)
+[2026-12-29T12:23:04.375650+00:00] ADVANCED to minute 1486440 (day 1032, 1032d elapsed) in 18.7s
+[2026-12-29T12:23:04.601566+00:00] ADVANCE 4d from minute 1486440 (remaining 2618d)
+[2026-12-29T12:23:21.330908+00:00] ADVANCED to minute 1492200 (day 1036, 1036d elapsed) in 16.7s
+[2026-12-29T12:23:21.558092+00:00] ADVANCE 4d from minute 1492200 (remaining 2614d)
+[2026-12-29T12:23:39.365170+00:00] ADVANCED to minute 1497960 (day 1040, 1040d elapsed) in 17.8s
+[2026-12-29T12:23:39.613156+00:00] ADVANCE 4d from minute 1497960 (remaining 2610d)
+[2026-12-29T12:23:56.694137+00:00] ADVANCED to minute 1503720 (day 1044, 1044d elapsed) in 17.1s
+[2026-12-29T12:23:56.985588+00:00] ADVANCE 4d from minute 1503720 (remaining 2606d)
+[2026-12-29T12:24:15.308768+00:00] ADVANCED to minute 1509480 (day 1048, 1048d elapsed) in 18.3s
+[2026-12-29T12:24:15.547524+00:00] ADVANCE 4d from minute 1509480 (remaining 2602d)
+[2026-12-29T12:24:31.559027+00:00] ADVANCED to minute 1515240 (day 1052, 1052d elapsed) in 16.0s
+[2026-12-29T12:24:31.798091+00:00] ADVANCE 4d from minute 1515240 (remaining 2598d)
+[2026-12-29T12:24:46.638160+00:00] ADVANCED to minute 1521000 (day 1056, 1056d elapsed) in 14.8s
+[2026-12-29T12:24:46.879107+00:00] ADVANCE 4d from minute 1521000 (remaining 2594d)
+[2026-12-29T12:25:01.798522+00:00] ADVANCED to minute 1526760 (day 1060, 1060d elapsed) in 14.9s
+[2026-12-29T12:25:01.799525+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:26:28.056260+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 86.3s
+[2026-12-29T12:26:28.071850+00:00] ADVANCE 4d from minute 1526760 (remaining 2590d)
+[2026-12-29T12:26:43.825096+00:00] ADVANCED to minute 1532520 (day 1064, 1064d elapsed) in 15.8s
+[2026-12-29T12:26:44.017612+00:00] ADVANCE 4d from minute 1532520 (remaining 2586d)
+[2026-12-29T12:26:59.920452+00:00] ADVANCED to minute 1538280 (day 1068, 1068d elapsed) in 15.9s
+[2026-12-29T12:27:00.150210+00:00] ADVANCE 4d from minute 1538280 (remaining 2582d)
+[2026-12-29T12:27:15.996342+00:00] ADVANCED to minute 1544040 (day 1072, 1072d elapsed) in 15.8s
+[2026-12-29T12:27:16.195484+00:00] ADVANCE 4d from minute 1544040 (remaining 2578d)
+[2026-12-29T12:27:30.897063+00:00] ADVANCED to minute 1549800 (day 1076, 1076d elapsed) in 14.7s
+[2026-12-29T12:27:31.133727+00:00] ADVANCE 4d from minute 1549800 (remaining 2574d)
+[2026-12-29T12:27:47.278515+00:00] ADVANCED to minute 1555560 (day 1080, 1080d elapsed) in 16.1s
+[2026-12-29T12:27:47.482450+00:00] ADVANCE 4d from minute 1555560 (remaining 2570d)
+[2026-12-29T12:28:02.871676+00:00] ADVANCED to minute 1561320 (day 1084, 1084d elapsed) in 15.4s
+[2026-12-29T12:28:03.069533+00:00] ADVANCE 4d from minute 1561320 (remaining 2566d)
+[2026-12-29T12:28:17.502532+00:00] ADVANCED to minute 1567080 (day 1088, 1088d elapsed) in 14.4s
+[2026-12-29T12:28:17.702172+00:00] ADVANCE 4d from minute 1567080 (remaining 2562d)
+[2026-12-29T12:28:32.518183+00:00] ADVANCED to minute 1572840 (day 1092, 1092d elapsed) in 14.8s
+[2026-12-29T12:28:32.520212+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:30:19.054283+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 106.5s
+[2026-12-29T12:30:19.082952+00:00] ADVANCE 4d from minute 1572840 (remaining 2558d)
+[2026-12-29T12:30:33.639486+00:00] ADVANCED to minute 1578600 (day 1096, 1096d elapsed) in 14.6s
+[2026-12-29T12:30:33.811160+00:00] ADVANCE 4d from minute 1578600 (remaining 2554d)
+[2026-12-29T12:30:52.280357+00:00] START run=ai-emergent-2 days=3650 start_minute=360 target_minute=5256360 chunk_days=4 wake_every_days=30
+[2026-12-29T12:30:52.290360+00:00] ADVANCE 4d from minute 1578600 (remaining 2554d)
+[2026-12-29T12:31:09.016635+00:00] ADVANCED to minute 1590120 (day 1104, 1104d elapsed) in 16.7s
+[2026-12-29T12:31:09.258579+00:00] ADVANCE 4d from minute 1590120 (remaining 2546d)
+[2026-12-29T12:31:21.201159+00:00] ADVANCED to minute 1595880 (day 1108, 1108d elapsed) in 11.9s
+[2026-12-29T12:31:21.380334+00:00] ADVANCE 4d from minute 1595880 (remaining 2542d)
+[2026-12-29T12:31:33.667671+00:00] ADVANCED to minute 1601640 (day 1112, 1112d elapsed) in 12.3s
+[2026-12-29T12:31:33.819095+00:00] ADVANCE 4d from minute 1601640 (remaining 2538d)
+[2026-12-29T12:31:45.201104+00:00] ADVANCED to minute 1607400 (day 1116, 1116d elapsed) in 11.4s
+[2026-12-29T12:31:45.385627+00:00] ADVANCE 4d from minute 1607400 (remaining 2534d)
+[2026-12-29T12:31:56.781103+00:00] ADVANCED to minute 1613160 (day 1120, 1120d elapsed) in 11.4s
+[2026-12-29T12:31:57.017406+00:00] ADVANCE 4d from minute 1613160 (remaining 2530d)
+[2026-12-29T12:32:09.074010+00:00] ADVANCED to minute 1618920 (day 1124, 1124d elapsed) in 12.1s
+[2026-12-29T12:32:09.076007+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:37:31.581378+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 322.5s
+[2026-12-29T12:37:31.617004+00:00] ADVANCE 4d from minute 1618920 (remaining 2526d)
+[2026-12-29T12:37:42.505810+00:00] ADVANCED to minute 1624680 (day 1128, 1128d elapsed) in 10.9s
+[2026-12-29T12:37:42.644399+00:00] ADVANCE 4d from minute 1624680 (remaining 2522d)
+[2026-12-29T12:37:53.976093+00:00] ADVANCED to minute 1630440 (day 1132, 1132d elapsed) in 11.3s
+[2026-12-29T12:37:54.131405+00:00] ADVANCE 4d from minute 1630440 (remaining 2518d)
+[2026-12-29T12:38:05.690293+00:00] ADVANCED to minute 1636200 (day 1136, 1136d elapsed) in 11.6s
+[2026-12-29T12:38:05.858166+00:00] ADVANCE 4d from minute 1636200 (remaining 2514d)
+[2026-12-29T12:38:17.358695+00:00] ADVANCED to minute 1641960 (day 1140, 1140d elapsed) in 11.5s
+[2026-12-29T12:38:17.518117+00:00] ADVANCE 4d from minute 1641960 (remaining 2510d)
+[2026-12-29T12:38:28.678788+00:00] ADVANCED to minute 1647720 (day 1144, 1144d elapsed) in 11.2s
+[2026-12-29T12:38:28.831628+00:00] ADVANCE 4d from minute 1647720 (remaining 2506d)
+[2026-12-29T12:38:40.295641+00:00] ADVANCED to minute 1653480 (day 1148, 1148d elapsed) in 11.5s
+[2026-12-29T12:38:40.460712+00:00] ADVANCE 4d from minute 1653480 (remaining 2502d)
+[2026-12-29T12:38:52.290007+00:00] ADVANCED to minute 1659240 (day 1152, 1152d elapsed) in 11.8s
+[2026-12-29T12:39:26.503417+00:00] CRITICAL_WAKES done provider=opencode turns=1 acked=1 critical 1->0 pending 119->118 failed_turns=0 in 34.2s
+[2026-12-29T12:39:26.521628+00:00] ADVANCE 4d from minute 1659240 (remaining 2498d)
+[2026-12-29T12:39:37.698429+00:00] ADVANCED to minute 1665000 (day 1156, 1156d elapsed) in 11.2s
+[2026-12-29T12:39:37.698429+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:42:04.901704+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=135 pending 135->0 failed_turns=0 in 147.2s
+[2026-12-29T12:42:04.911238+00:00] ADVANCE 4d from minute 1665000 (remaining 2494d)
+[2026-12-29T12:42:18.720751+00:00] ADVANCED to minute 1670760 (day 1160, 1160d elapsed) in 13.8s
+[2026-12-29T12:42:18.904386+00:00] ADVANCE 4d from minute 1670760 (remaining 2490d)
+[2026-12-29T12:42:33.282153+00:00] ADVANCED to minute 1676520 (day 1164, 1164d elapsed) in 14.4s
+[2026-12-29T12:42:33.454940+00:00] ADVANCE 4d from minute 1676520 (remaining 2486d)
+[2026-12-29T12:42:47.080511+00:00] ADVANCED to minute 1682280 (day 1168, 1168d elapsed) in 13.6s
+[2026-12-29T12:42:47.266269+00:00] ADVANCE 4d from minute 1682280 (remaining 2482d)
+[2026-12-29T12:42:59.864704+00:00] ADVANCED to minute 1688040 (day 1172, 1172d elapsed) in 12.6s
+[2026-12-29T12:43:00.063293+00:00] ADVANCE 4d from minute 1688040 (remaining 2478d)
+[2026-12-29T12:43:12.350946+00:00] ADVANCED to minute 1693800 (day 1176, 1176d elapsed) in 12.3s
+[2026-12-29T12:43:12.548231+00:00] ADVANCE 4d from minute 1693800 (remaining 2474d)
+[2026-12-29T12:43:24.517765+00:00] ADVANCED to minute 1699560 (day 1180, 1180d elapsed) in 12.0s
+[2026-12-29T12:43:24.689970+00:00] ADVANCE 4d from minute 1699560 (remaining 2470d)
+[2026-12-29T12:43:42.428002+00:00] ADVANCED to minute 1705320 (day 1184, 1184d elapsed) in 17.7s
+[2026-12-29T12:43:42.652283+00:00] ADVANCE 4d from minute 1705320 (remaining 2466d)
+[2026-12-29T12:43:57.264656+00:00] ADVANCED to minute 1711080 (day 1188, 1188d elapsed) in 14.6s
+[2026-12-29T12:43:57.266645+00:00] WAKES process pending queue with real LLM controllers
+[2026-12-29T12:47:30.407539+00:00] WAKES done provider=opencode model=iceman-contributor-free turns=3 acked=136 pending 136->0 failed_turns=0 in 213.1s
+[2026-12-29T12:47:30.443359+00:00] ADVANCE 4d from minute 1711080 (remaining 2462d)
