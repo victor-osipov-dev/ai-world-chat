@@ -406,9 +406,11 @@ This updates the published program in place and bumps its version. Use it ONLY f
 
 [[PRODUCE: <short title> | output=<resource>; quantity=<number>; unit=<unit>; requirements=<key=value, key=value>; verify=<criterion, criterion>]]
 
-- Execute a production goal that the planner reports as feasible and ready_to_execute (the production block marks it READY with this exact id). This runs its real operations through the ledger, consumes the inputs, schedules human work and verifies the product. You can also run it again to resume an in_progress goal. Use this marker (an ACTION, never posted to chat):
+- Execute a production goal that the planner reports as feasible and ready_to_execute (the production block marks it READY with this exact id). This runs its real operations through the ledger, consumes the inputs, schedules adult human work and verifies the product. You can also run it again to resume an in_progress goal. Use this marker (an ACTION, never posted to chat):
 
 [[EXECUTE_PRODUCTION: <goal_id>]]
+
+A verified product is a milestone, not the end. Inspect the real output, test or use it, record the result in your scratchpad or message, and turn an agreed next step into another concrete [[PRODUCE: ...]] goal (then [[EXECUTE_PRODUCTION: id]] when READY) without waiting many turns. Do not spend wake after wake only discussing a test protocol; execute the next concrete step when it is feasible. Dependents below weaning age are not assigned production labor or output ownership.
 
 - Delegate a production task to another controller by a ledger-backed contract (optional payment is locked in escrow and released only when the supplier's verified product is delivered). Use this marker (an ACTION, never posted to chat):
 
@@ -1163,7 +1165,9 @@ IMPORTANT RULES:
                                        world_minute: int,
                                        critical_only: bool = False) -> str:
         try:
-            from app.models.models import WorldEvent, ProductionGoal
+            from app.models.models import (
+                WorldEvent, ProductionGoal, Human, Account, ResourceDeposit,
+            )
             from app.services.equipment_service import EquipmentService
             from app.services.event_journal_service import EventJournalService
 
@@ -1323,6 +1327,128 @@ IMPORTANT RULES:
                         "VERIFIED PRODUCTION OUTPUTS (valid output= values for "
                         "[[PRODUCE]]; other names are rejected by the planner): "
                         + ", ".join(producible)
+                    )
+                # Derived follow-up opportunities: purely factual combinations
+                # of current stock and registered processes, never orders.
+                living = list((await self.session.execute(
+                    select(Human).where(
+                        Human.controller_agent_id == agent.id,
+                        Human.alive == True,  # noqa: E712
+                    )
+                )).scalars().all())
+                living_ids = [h.id for h in living]
+                region_ids = sorted({
+                    int(h.region_id) for h in living if h.region_id is not None
+                })
+                own_balances: dict[str, float] = {}
+                if living_ids:
+                    for acc in (await self.session.execute(
+                        select(Account).where(
+                            Account.owner_type == "human",
+                            Account.owner_id.in_(living_ids),
+                            Account.balance > 0,
+                        )
+                    )).scalars().all():
+                        own_balances[acc.resource_type] = (
+                            own_balances.get(acc.resource_type, 0.0)
+                            + float(acc.balance or 0.0)
+                        )
+                local_deposits: dict[str, float] = {}
+                if region_ids:
+                    deposits = list((await self.session.execute(
+                        select(ResourceDeposit).where(
+                            ResourceDeposit.region_id.in_(region_ids)
+                        )
+                    )).scalars().all())
+                    dep_ids = {d.id for d in deposits}
+                    dep_acc = list((await self.session.execute(
+                        select(Account).where(
+                            Account.owner_type == "deposit",
+                            Account.owner_id.in_(dep_ids),
+                        )
+                    )).scalars().all())
+                    dep_bal = {
+                        (a.owner_id, a.resource_type): float(a.balance or 0.0)
+                        for a in dep_acc
+                    }
+                    for dep in deposits:
+                        bal = dep_bal.get((dep.id, dep.resource_type), 0.0)
+                        if bal > 0:
+                            local_deposits[dep.resource_type] = (
+                                local_deposits.get(dep.resource_type, 0.0) + bal
+                            )
+                available = dict(local_deposits)
+                for res, qty in own_balances.items():
+                    available[res] = available.get(res, 0.0) + qty
+                processes = [
+                    p for p in default_registry().all() if p.verified
+                ]
+                follow_lines: list[str] = []
+                for res, qty in sorted(
+                    own_balances.items(), key=lambda kv: -kv[1]
+                ):
+                    if res in ("water", "air") or len(follow_lines) >= 4:
+                        continue
+                    uses = []
+                    for proc in processes:
+                        if not any(flow.resource == res for flow in proc.inputs):
+                            continue
+                        out = next(
+                            (f for f in proc.outputs if f.role == "output"),
+                            None,
+                        )
+                        if not out:
+                            continue
+                        other = [
+                            f.resource for f in proc.inputs
+                            if f.resource != res
+                        ]
+                        suffix = (f" (also needs {', '.join(other)})"
+                                  if other else "")
+                        uses.append(
+                            f"{proc.id} -> {out.resource} ({out.unit}){suffix}"
+                        )
+                    if uses:
+                        follow_lines.append(
+                            f"- You hold {res} {qty:.2f}; uses: "
+                            + "; ".join(uses[:2])
+                        )
+                ready_count = 0
+                for proc in processes:
+                    if ready_count >= 4:
+                        break
+                    if not proc.inputs:
+                        continue
+                    if not all(
+                        available.get(f.resource, 0.0) + 1e-9 >= float(f.amount)
+                        for f in proc.inputs
+                    ):
+                        continue
+                    out = next(
+                        (f for f in proc.outputs if f.role == "output"), None
+                    )
+                    if not out:
+                        continue
+                    inputs_txt = ", ".join(
+                        f"{f.resource} {f.amount:g}{f.unit}"
+                        for f in proc.inputs
+                    )
+                    follow_lines.append(
+                        f"- Inputs available now: {inputs_txt} -> "
+                        f"{proc.id} => {out.resource} ({out.unit})"
+                    )
+                    ready_count += 1
+                if follow_lines:
+                    lines.append(
+                        "PRODUCTION FOLLOW-UP (computed from your stock, local "
+                        "deposits and verified processes; optional prompts, not orders):"
+                    )
+                    lines.extend(follow_lines[:8])
+                    lines.append(
+                        "After a verified product: test/use it, record the result "
+                        "in the scratchpad, and turn the agreed next step into a "
+                        "concrete [[PRODUCE: ...]] goal plus [[EXECUTE_PRODUCTION: id]] "
+                        "when READY instead of only discussing it for many turns."
                     )
             except Exception:
                 logger.debug("producible outputs listing failed", exc_info=True)

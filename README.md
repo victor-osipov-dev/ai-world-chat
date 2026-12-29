@@ -1449,6 +1449,28 @@ python scripts/run_progress_dashboard.py \
   clear; memory retention >30 entries with pinned strategy and scratchpad.
   The Stage 44 suite now has 9 tests (production execute marker included).
 
+## Stage 46: adult-only production labor and production follow-up prompts
+
+- **Dependent children excluded from production labor**:
+  `ProductionService._can_labor()` rejects living humans below
+  `human.weaning_age_years` in feasibility checks, energy/crew planning,
+  `_pick_actor`, `_pick_crew`, scheduled actor validation and execution. This
+  fixes the case where infant Tamu was assigned twisting/measuring labor and
+  the finished cordage was booked to an infant account; verified output now
+  lands on an adult crew member's ledger account.
+- **From verified product to next concrete step**:
+  `AgentService._production_events_block()` now appends a derived
+  `PRODUCTION FOLLOW-UP` section from live stock + local deposits + verified
+  process registry: uses of currently held products (e.g. held cordage ->
+  `assemble_stone_axe`), processes whose inputs are available now (with exact
+  units), and an explicit prompt note to test/use a verified product, record
+  results in the scratchpad, and turn an agreed protocol into
+  `[[PRODUCE]]` + `[[EXECUTE_PRODUCTION]]` instead of discussing it for many
+  turns.
+- Tests: `tests/test_stage46.py` ? dependent child never appears in eligible
+  humans/crew, keeps energy and receives no cordage; follow-up block appears
+  in the prompt with cordage and `plant_fiber` facts.
+
 ## Stage 46+ — remaining future directions
 
 Explicit road construction and DEM terrain, daily storage accrual (currently

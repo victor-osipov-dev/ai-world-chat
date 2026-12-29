@@ -2343,6 +2343,14 @@ class ProductionService:
             ).order_by(Human.id)
         )).scalars().all())
 
+    @staticmethod
+    def _can_labor(human: Human | None) -> bool:
+        """Dependent children below weaning age cannot be production crew."""
+        if human is None or not human.alive:
+            return False
+        weaning_age = float(param("human.weaning_age_years"))
+        return float(human.age_years or 0.0) >= weaning_age
+
     async def _stock_map(self, human_ids: list[int],
                          controller_agent_id: int | None = None) -> dict[str, float]:
         """Available community stock: living controller humans + warehouses.
@@ -3003,13 +3011,14 @@ class ProductionService:
             req_skills = (op.parameters or {}).get("skill") or {}
             eligible = [
                 h for h in humans
-                if all(float((h.skills or {}).get(skill, 0.0)) >= float(minimum)
-                       for skill, minimum in req_skills.items())
+                if self._can_labor(h)
+                and all(float((h.skills or {}).get(skill, 0.0)) >= float(minimum)
+                        for skill, minimum in req_skills.items())
             ]
             if not eligible:
                 actor_problems.append(
                     f"op {op.action} needs competencies {req_skills} but no living "
-                    f"human of the controller qualifies"
+                    f"adult human of the controller qualifies"
                 )
             else:
                 eligible_ids.update(h.id for h in eligible)
@@ -3044,8 +3053,9 @@ class ProductionService:
                 req_skills = params.get("skill") or {}
                 candidates = [
                     h for h in humans
-                    if all(float((h.skills or {}).get(s, 0.0)) >= float(m)
-                           for s, m in req_skills.items())
+                    if self._can_labor(h)
+                    and all(float((h.skills or {}).get(s, 0.0)) >= float(m)
+                            for s, m in req_skills.items())
                 ]
                 if not candidates:
                     continue
@@ -3501,7 +3511,7 @@ class ProductionService:
         def _eligible(skill_req: dict) -> list[Human]:
             found = [
                 h for h in humans
-                if h.alive and all(
+                if self._can_labor(h) and all(
                     float((h.skills or {}).get(skill, 0.0)) >= float(minimum)
                     for skill, minimum in (skill_req or {}).items()
                 )
@@ -4219,7 +4229,7 @@ class ProductionService:
         cost = max(0.0, -energy_delta_per_hour(activity) * hours)
         eligible = [
             h for h in humans
-            if h.alive and all(
+            if self._can_labor(h) and all(
                 float((h.skills or {}).get(skill, 0.0)) >= float(minimum)
                 for skill, minimum in (skill_req or {}).items()
             )
@@ -4252,14 +4262,14 @@ class ProductionService:
         total_hours = max(0.0, float(labor_minutes)) / 60.0
         eligible = [
             h for h in humans
-            if h.alive and all(
+            if self._can_labor(h) and all(
                 float((h.skills or {}).get(skill, 0.0)) >= float(minimum)
                 for skill, minimum in (skill_req or {}).items()
             )
         ]
         if not eligible:
             raise ProductionError(
-                f"No living human meets competency requirement {skill_req or 'general'}"
+                f"No living adult human meets competency requirement {skill_req or 'general'}"
             )
         if total_hours <= 1e-12:
             return [(eligible[0], 0.0)]
@@ -4593,6 +4603,11 @@ class ProductionService:
             if actor is None or not actor.alive:
                 raise ProductionError(
                     f"Scheduled actor for {op.process_id} op#{op.seq} is not alive"
+                )
+            if not self._can_labor(actor):
+                raise ProductionError(
+                    f"Scheduled actor {actor.name} is a dependent child and cannot "
+                    f"perform {op.process_id} labor"
                 )
             if not all(
                 float((actor.skills or {}).get(skill, 0.0)) >= float(minimum)
