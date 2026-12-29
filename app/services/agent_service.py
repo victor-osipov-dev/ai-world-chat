@@ -341,7 +341,7 @@ Everything inside [[CREATE_PROGRAM]] ... [END] is an ACTION: it is parsed and pu
 Programs start executing immediately from the top of the file. `world_api` is already imported for you (you may also write `import world_api`). If you define `def run(): ...` without calling it at top level, the simulation calls `run()` automatically once after the definitions. Do not define helper functions and expect them to run by themselves. Minimal working shape:
 import world_api
 people = world_api.my_humans()
-print("my people:", [h.get("name") for h in people])
+print("my people:", [(h.get("name"), world_api.stock(h, "fish")) for h in people if h.get("alive")])
 world_api.transfer("Aya", "Kato", "food", 1.0, "share")
 - If you prefer to delegate coding, use the separate code-builder subagent: describe WHAT the program must do and it will write, syntax-check and publish the program for you. You remain the planner who decides whether to run it:
 
@@ -386,7 +386,7 @@ This updates the published program in place and bumps its version. Use it ONLY f
 
 [[ORDER: <human name> | side=<buy|sell>; resource=<resource>; quantity=<number>; price=<numeraire per unit>]]
 
-- Commission a production goal: the planner validates your specification, recursively decomposes it into a shared AND/OR dependency graph of scientifically sourced processes, materializes concrete atomic operations and reports objectively whether it is feasible (missing data becomes research tasks, distant deposits become logistics tasks). Nothing is produced until the simulator executes it. `output=` must be one of the verified production outputs listed in your production block. Use this marker (an ACTION, never posted to chat):
+- Commission a production goal: the planner validates your specification, recursively decomposes it into a shared AND/OR dependency graph of scientifically sourced processes, materializes concrete atomic operations and reports objectively whether it is feasible (missing data becomes research tasks, distant deposits become logistics tasks). Nothing is produced until the simulator executes it. `output=` and `unit=` must match one of the verified production outputs listed in your production block exactly (including its unit, e.g. cordage is measured in m, not kg). Use this marker (an ACTION, never posted to chat):
 
 [[PRODUCE: <short title> | output=<resource>; quantity=<number>; unit=<unit>; requirements=<key=value, key=value>; verify=<criterion, criterion>]]
 
@@ -450,6 +450,7 @@ CODE RULES:
 - Programs run in a sandbox with a read-only `world_api` snapshot of the current world. They cannot directly mutate the ledger; they may queue validated actions (`world_api.transfer(...)`, `world_api.move(...)`, `world_api.order(...)`, `world_api.produce(...)`, `world_api.plan(...)`) that the simulation executes only for humans you control and only after a successful run. Hardcoded numbers in code are assumptions, not world state.
 - Your code must be syntactically valid, complete Python. No undefined variables, no placeholder functions, no unfinished code.
 - Top-level statements run immediately. `world_api` is auto-imported; `def run(): ...` without a call is auto-invoked once. A program that only defines functions or prints nothing and queues no actions is inert: it has no effect. Check that actions are actually called, then inspect the `[world api]` action lines in the output.
+- Read stocks with `world_api.stock(human_or_name, resource)` (a float) or `world_api.holdings(human_or_name)` (a resource-to-float mapping). Raw `human["inventory"][resource]` is a dict with keys balance, unit and account_id - NOT a number; do not call float() on it. Filter living people with `h.get("alive")`; human dicts have `region_code` (e.g. "omo_kibish") and numeric `region_id`.
 - VERIFY before you claim a program works: run it with [[RUN_PROGRAM: <id>]] and report its actual output. If it errors, times out, or shows no `[world api]` actions when you expected some, fix it with [[EDIT_PROGRAM: <id>]] or explain honestly what happened.
 
 IMPORTANT RULES:
@@ -2350,6 +2351,11 @@ IMPORTANT RULES:
                 agent.id, name[:100], purpose[:300], code,
                 extra_data={"built_by": "builder_subagent"},
             )
+            self._log_event("program_created", agent.id, {
+                "name": program.name,
+                "purpose": program.purpose,
+                "built_by": "builder_subagent",
+            })
             await self._smoke_test_new_program(program, agent.id, new_memory)
             new_memory.append({
                 "type": "plan",

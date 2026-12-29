@@ -29,16 +29,21 @@ SANDBOX CONTRACT:
 - Always print a concise summary of computed values and queued actions.
 - Do NOT use network, sockets, urllib, requests, subprocess, ctypes, dynamic __import__, or delete files.
 - Allowed world_api read functions:
-  data() -> full read-only world snapshot dict (keys include world, agents, humans, regions, deposits, agreements; humans include name, controller_agent_id, alive, region_id, health, hunger, energy)
+  data() -> {"agent_id": ..., "world": {...}} snapshot (world keys: time, regions, deposits, humans, agreements, journeys)
   time() -> simulation time dict
   regions(); deposits(); humans(); my_humans(); agreements(); contract()
+  holdings(human_or_name) -> {resource: float balance}   # PREFERRED for reading stocks
+  stock(human_or_name, resource) -> float balance        # e.g. stock("Aya", "wild_game")
+- Human dicts from humans()/my_humans() have: id, name, controller_agent_id, alive (bool), region_id (NUMERIC, not the region code), region_code (STRING, e.g. "omo_kibish"), region_name, health, hunger, energy, inventory.
+- Raw human["inventory"] shape is {"fish": {"balance": 12.3, "unit": "kg", "account_id": 5}, ...}. It is NOT resource -> number; do not float() the inner value. Use stock()/holdings() instead of parsing inventory yourself.
+- To target a region use h.get("region_code") == "omo_kibish" (or compare region_name), and always skip dead humans with h.get("alive").
 - Allowed world_api action functions (queued and validated by the simulation after a successful exit):
   transfer(from_human, to_human, resource, amount, reason="")
   move(human, region, reason="")
   order(human, resource, side, quantity, price)   # side: "buy" or "sell"
   produce(output_resource, quantity, unit, requirements=None, verification=None, title="")
   plan(human, summary)
-- Only act on humans you control (my_humans()).
+- Only act on humans you control (my_humans()); make sure the recipient is alive.
 - Print a concise summary of what you computed and queued.
 - Return ONLY the complete Python code, ideally in one ```python code block. No prose outside the code block.
 """

@@ -44,7 +44,19 @@ _FORBIDDEN = (
 
 _WORLD_API_MODULE = '''"""Read-only world API + validated action intents for programs.
 
-Provided by the simulation. `data()` returns the current world snapshot.
+Provided by the simulation. `data()` returns the loaded snapshot:
+{"agent_id": ..., "world": {...}}. `world` has keys time, regions, deposits,
+humans, agreements, journeys, etc.
+
+Human dictionaries (`humans()`, `my_humans()`) include:
+id, name, controller_agent_id, alive (bool), region_id (numeric), region_code
+(string, e.g. "omo_kibish"), region_name, health, hunger, energy, inventory.
+Raw `human["inventory"]` maps resource -> {"balance": number, "unit": str,
+"account_id": int}; it is NOT a plain number. Use the helpers below:
+- `holdings(human_or_name)` -> {resource: float}
+- `stock(human_or_name, resource)` -> float balance (0.0 if absent)
+Example: `world_api.stock("Aya", "wild_game")`.
+
 Action helpers queue requests that are validated and executed by the
 simulation after the program finishes successfully:
 - `transfer(from_human, to_human, resource, amount, reason="")`
@@ -65,6 +77,34 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 def _load():
     with open(os.path.join(_HERE, "world_api.json"), "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def _balance(value):
+    """Extract a numeric balance from an inventory entry or plain number."""
+    if isinstance(value, dict):
+        for key in ("balance", "amount", "kg", "quantity", "value"):
+            if key in value:
+                try:
+                    return float(value[key] or 0.0)
+                except (TypeError, ValueError):
+                    return 0.0
+        return 0.0
+    try:
+        return float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _resolve_person(human):
+    if isinstance(human, dict):
+        return human
+    name = str(human or "").strip().lower()
+    if not name:
+        return None
+    for item in humans():
+        if str(item.get("name") or "").strip().lower() == name:
+            return item
+    return None
 
 
 def _queue(action):
@@ -116,6 +156,22 @@ def agreements():
 def contract():
     """Contract context when this program runs as a program contract."""
     return _load().get("contract", {})
+
+
+def holdings(human):
+    """Return {resource: numeric balance} for a human dict or human name."""
+    person = _resolve_person(human)
+    if not person:
+        return {}
+    inv = person.get("inventory") or {}
+    if not isinstance(inv, dict):
+        return {}
+    return {str(res): _balance(value) for res, value in inv.items()}
+
+
+def stock(human, resource):
+    """Return one resource balance as float for a human dict or name."""
+    return float(holdings(human).get(str(resource or "").strip().lower(), 0.0))
 
 
 def transfer(from_human, to_human, resource, amount, reason=""):

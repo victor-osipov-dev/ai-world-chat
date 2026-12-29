@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.process_registry import default_registry
-from app.models.models import Agent, Base, Human, Program, SimulationState, WorldEvent
+from app.models.models import (
+    Agent, Base, EventLog, Human, Program, SimulationState, WorldEvent,
+)
 from app.services.agent_service import AgentService
 from app.services.event_journal_service import is_critical_event
 from app.services.ledger_service import LedgerService
@@ -64,6 +66,8 @@ def test_strategic_overview_and_persistent_group_strategy(tmp_path):
             assert "largest current individual food stock" in prompt
             assert "[[GROUP_STRATEGY:" in prompt
             assert "[[BUILD_PROGRAM:" in prompt
+            assert "world_api.stock(" in prompt
+            assert "world_api.holdings(" in prompt
             assert "YOUR SAVED GROUP STRATEGY: none yet" in prompt
 
             actions = await svc._apply_group_strategy(
@@ -201,6 +205,43 @@ def test_program_auto_imports_world_api_and_auto_invokes_run(tmp_path):
             assert res2["output"].count("RUN_ONCE") == 1
             assert len(res2["world_actions"]) == 1
             assert res2["world_actions"][0]["ok"] is True
+        finally:
+            await s.close()
+            await engine.dispose()
+
+    run(scenario())
+
+
+def test_world_api_stock_and_holdings_helpers(tmp_path):
+    async def scenario():
+        engine, s, humans, state = await _setup(tmp_path, "helpers.db")
+        try:
+            ps = ProgramService(s)
+            code = (
+                "import world_api\n"
+                "aya_food = world_api.stock('Aya', 'food')\n"
+                "print('aya_food', round(aya_food, 2))\n"
+                "print('holding_food', round(world_api.holdings('Aya').get('food', 0.0), 2))\n"
+                "synthetic = {'name': 'X', 'inventory': {'wild_game': "
+                "{'balance': 12.34, 'unit': 'kg', 'account_id': 7}}}\n"
+                "print('synthetic', round(world_api.stock(synthetic, 'wild_game'), 2))\n"
+                "print('missing', round(world_api.stock(synthetic, 'fish'), 2))\n"
+                "amt = min(1.0, aya_food - 4.0)\n"
+                "if amt > 0:\n"
+                "    world_api.transfer('Aya', 'Kato', 'food', round(amt, 2), 'helper test')\n"
+            )
+            prog = await ps.create_program(
+                1, "HelperProbe", "read numeric stock through world_api helpers", code
+            )
+            res = await ps.run_program(prog.id, agent_id=1)
+            assert res["status"] == "success"
+            assert "aya_food 5.0" in res["output"]
+            assert "holding_food 5.0" in res["output"]
+            assert "synthetic 12.34" in res["output"]
+            assert "missing 0.0" in res["output"]
+            assert len(res["world_actions"]) == 1
+            assert res["world_actions"][0]["ok"] is True
+            assert res["world_actions"][0]["amount"] == 1.0
         finally:
             await s.close()
             await engine.dispose()
@@ -378,6 +419,13 @@ def test_builder_subagent_writes_code_and_controller_build_marker_creates_progra
             assert any(p.name == "Group Census" for p in programs)
             created = next(p for p in programs if p.name == "Group Census")
             assert created.extra_data.get("built_by") == "builder_subagent"
+            created_events = list((await s.execute(
+                select(EventLog).where(EventLog.event_type == "program_created")
+            )).scalars().all())
+            assert any(
+                (ev.payload or {}).get("built_by") == "builder_subagent"
+                for ev in created_events
+            )
             # Marker must not leak into public messages.
             from app.models.models import Message
             msgs = list((await s.execute(

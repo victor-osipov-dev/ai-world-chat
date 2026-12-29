@@ -1391,13 +1391,25 @@ python scripts/run_progress_dashboard.py \
     `human.eat_hunger_threshold` (15). Fed infants and just-in-time foragers
     now get routine checkpoints instead of false critical wakes; payload keeps
     `own_food`/`own_water` alongside household `food`/`water`.
-- Stage 44 tests (`tests/test_stage44.py`, 7 tests): strategic overview and
+- **Second follow-up after live days 100-156 (inventory helper access)**:
+  - `world_api` now exposes `stock(human_or_name, resource) -> float` and
+    `holdings(human_or_name) -> {resource: float}`; helper handles raw
+    inventory dicts (`{"balance": ..., "unit": ..., "account_id": ...}`) and
+    human names/dicts. Module docs document exact human fields including
+    `region_code` vs numeric `region_id` and the raw inventory shape.
+  - Controller CODE RULES and builder prompt now mandate `stock()`/`holdings()`
+    instead of float-parsing `inventory[resource]` (the failure that made six
+    emergency feeding programs no-ops while 26 people starved), and note that
+    `[[PRODUCE]]` units must match the verified output list (e.g. cordage in
+    `m`, not `kg`). Builder-created programs now also log `program_created`
+    with `built_by=builder_subagent`.
+- Stage 44 tests (`tests/test_stage44.py`, 8 tests): strategic overview and
   persistent strategy prompt; `smoke_dry_fish` registry/mass balance/planner;
   program world_api move/order/produce/plan; builder subagent direct guard and
   full controller `[[BUILD_PROGRAM]]` flow; auto-import/auto-run without
   double execution; inert-program flagging; household and hunger-gated
-  `low_food` wake behavior. Existing Stage 4/18/23/26/31/35 contract tests
-  remain green.
+  `low_food` wake behavior; numeric `stock`/`holdings` helper with real action
+  queueing. Existing Stage 4/18/23/26/31/35 contract tests remain green.
 
 ## Stage 45+ — remaining future directions
 
